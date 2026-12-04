@@ -80,12 +80,12 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
   // Dry-run preview modal state
   const [dryRunData, setDryRunData] = useState<DryRunModalData | null>(null);
 
-  // Filter entities according to active scope
+  // Filter entities according to active scope - includes shared EFDA master defaults + tenant's own records
   const displayedCategories = useMemo(() => {
-    if (selectedTenantScope === 'ALL') return categories;
-    const targetId = selectedTenantScope === 'CURRENT' ? currentTenantId : selectedTenantScope;
-    return categories.filter((c) => c.tenantId === targetId || !c.tenantId);
-  }, [categories, selectedTenantScope, currentTenantId]);
+    if (isPlatformAdmin && selectedTenantScope === 'ALL') return categories;
+    const targetId = isPlatformAdmin && selectedTenantScope !== 'CURRENT' ? selectedTenantScope : currentTenantId;
+    return categories.filter((c) => c.tenantId === targetId || c.tenantId === 'EFDA_MASTER' || !c.tenantId);
+  }, [categories, selectedTenantScope, currentTenantId, isPlatformAdmin]);
 
   // Generic new form state
   const [genName, setGenName] = useState('');
@@ -517,62 +517,41 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
   };
 
   return (
-    <div className="space-y-4">
-      {/* Company / Pharmacy Configuration Ownership Banner */}
-      <div className="bg-slate-900 text-white p-4 md:p-5 rounded-2xl border border-slate-800 flex flex-wrap items-center justify-between gap-4 text-xs shadow-md">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center font-bold">
-            <Building2 className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-extrabold text-white text-sm">
-                {isAm
-                  ? `የፋርማሲ ውቅር ባለቤትነት፡ ${currentTenant?.name || 'አክቲቭ ፋርማሲ'}`
-                  : `Pharmacy Configuration Scope: ${currentTenant?.name || 'Active Pharmacy'}`}
-              </span>
-              <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                Tenant ID: {currentTenantId}
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-300 mt-0.5">
-              {isAm
-                ? 'ሁሉም የመድሃኒት ምድቦች፣ ጄኔሪኮች፣ አሃዶችና አቅራቢዎች በፋርማሲ ተቋም ደረጃ ተከፋፍለው ይተዳደራሉ።'
-                : 'All inventory configurations (medicine categories, generic active ingredients, units, and suppliers) are strictly isolated with company ownership.'}
-            </p>
-          </div>
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
+            {isAm ? 'መሰረታዊ ዳታ (Master Data)' : 'Master Data'}
+          </h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            {isAm
+              ? 'ምድቦች፣ ጄኔሪክ ስሞች፣ አምራቾች፣ አቅራቢዎች እና የመለኪያ አሃዶች።'
+              : 'Configure medicine categories, generic names, manufacturers, suppliers, and packaging units.'}
+          </p>
         </div>
 
-        {/* Company Filter Selector */}
-        <div className="flex items-center gap-2 bg-slate-800/80 p-1.5 rounded-xl border border-slate-700">
-          <span className="text-slate-300 font-semibold flex items-center gap-1 pl-1">
-            <Filter className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{isAm ? 'ውቅር አሳይ ለ፡' : 'Filter Configuration For:'}</span>
-          </span>
+        {isPlatformAdmin && (
           <select
             value={selectedTenantScope}
             onChange={(e) => setSelectedTenantScope(e.target.value)}
-            className="px-3 py-1.5 rounded-lg border border-slate-600 bg-slate-900 text-white font-bold text-xs focus:outline-emerald-500 cursor-pointer"
+            className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 focus:outline-hidden focus:border-emerald-600"
           >
-            <option value="CURRENT">
-              {isAm ? 'የአሁኑ ፋርማሲ' : 'Current Shop'} ({currentTenant?.name || currentTenantId})
-            </option>
-            <option value="ALL">
-              {isAm ? 'ሁሉም የተመዘገቡ ፋርማሲዎች (SaaS View)' : 'All Registered Pharmacies (SaaS View)'}
-            </option>
+            <option value="CURRENT">Current Pharmacy ({currentTenant?.name || currentTenantId})</option>
+            <option value="ALL">All Pharmacies</option>
             {tenants.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.name} ({t.city})
               </option>
             ))}
           </select>
-        </div>
+        )}
       </div>
 
       {/* Tab Navigation & Excel Actions Bar */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-white p-3 sm:p-4 rounded-xl border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3 sm:gap-4">
         {/* Sub-tabs */}
-        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs flex-wrap">
+        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs flex-wrap w-full lg:w-auto">
           <button
             onClick={() => setActiveTab('CATEGORIES')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
@@ -631,7 +610,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
         </div>
 
         {/* Excel Import / Export Round-Trip Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <input
             type="file"
             ref={fileInputRef}
@@ -641,7 +620,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
           />
           <button
             onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer transition-colors"
+            className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer transition-colors"
             title="Import Excel sheet with automatic natural-key upsert and dry-run preview"
           >
             <Upload className="w-3.5 h-3.5 text-emerald-600" />
@@ -649,7 +628,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
           </button>
           <button
             onClick={handleExportExcel}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer transition-colors shadow-2xs"
+            className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer transition-colors shadow-2xs"
             title="Export master table to XLSX"
           >
             <Download className="w-3.5 h-3.5" />
@@ -673,19 +652,19 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
       {/* DRY RUN PREVIEW MODAL */}
       {/* ==================================================== */}
       {dryRunData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fadeIn">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-slate-200 overflow-hidden">
-            <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-bold text-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-2.5 sm:p-4 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[92vh] flex flex-col border border-slate-200 overflow-hidden">
+            <div className="bg-slate-900 text-white px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileSpreadsheet className="w-5 h-5 text-emerald-400 shrink-0" />
+                <h3 className="font-bold text-sm truncate">
                   {isAm ? 'የኤክሴል ማስገቢያ ቅድመ-ዕይታ (Dry-Run Preview)' : 'Excel Import Dry-Run Analysis'}
                 </h3>
               </div>
-              <button onClick={() => setDryRunData(null)} className="text-slate-400 hover:text-white cursor-pointer">✕</button>
+              <button onClick={() => setDryRunData(null)} className="text-slate-400 hover:text-white cursor-pointer shrink-0">✕</button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs">
+            <div className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1">
               <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl text-emerald-900 space-y-1">
                 <div className="font-bold text-sm">
                   {dryRunData.tabLabel} ({dryRunData.totalRows} {isAm ? 'ረድፎች ተገኝተዋል' : 'Rows Found in Sheet'})
@@ -697,7 +676,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="bg-emerald-100/70 border border-emerald-300 p-3 rounded-xl text-center">
                   <span className="text-[11px] text-emerald-800 font-semibold block">
                     {isAm ? 'አዲስ የሚጨመሩ' : 'New Records to Create'}
@@ -716,20 +695,20 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
+              <div className="pt-3 border-t border-slate-100 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setDryRunData(null)}
-                  className="px-3 py-1.5 text-slate-600 hover:text-slate-800 font-semibold cursor-pointer"
+                  className="px-3 py-1.5 text-slate-600 hover:text-slate-800 font-semibold cursor-pointer text-center"
                 >
                   {isAm ? 'ሰርዝ' : 'Cancel'}
                 </button>
                 <button
                   type="button"
                   onClick={dryRunData.applyImport}
-                  className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
+                  className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
                 >
-                  <CheckCircle2 className="w-4 h-4" />
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>{isAm ? 'ማስገባቱን አረጋግጥ (Confirm Upsert)' : 'Confirm Import & Apply Upsert'}</span>
                 </button>
               </div>
@@ -761,9 +740,9 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
             onSubmit={handleAddCategory}
             className="bg-white p-4 rounded-xl border border-emerald-200 shadow-2xs space-y-3"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-bold text-slate-900 text-xs flex items-center gap-2">
-                <Plus className="w-3.5 h-3.5 text-emerald-600" />
+                <Plus className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 <span>{isAm ? 'አዲስ ምድብ ከባህሪያት ጋር ጨምር' : 'Add Category with Behavior Flags'}</span>
               </span>
               <span className="text-[11px] text-slate-500">
@@ -838,7 +817,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
               </div>
             </div>
 
-            <div className="flex justify-between items-center pt-2 border-t border-slate-100 text-xs">
+            <div className="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-slate-100 text-xs">
               <span className="text-slate-500 text-[11px]">
                 {isAm ? 'የህግ ቅድመ-ዕይታ፡ ' : 'Rule Preview: '}
                 {catIsMedicine
@@ -849,7 +828,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
               </span>
               <button
                 type="submit"
-                className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold cursor-pointer"
+                className="w-full sm:w-auto px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold cursor-pointer"
               >
                 {isAm ? 'ምድብ አስቀምጥ' : 'Save Category'}
               </button>
@@ -858,19 +837,19 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
 
           {/* Edit Category Modal */}
           {editingCategory && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-              <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg border border-slate-200 overflow-hidden">
-                <div className="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Edit3 className="w-4 h-4 text-emerald-400" />
-                    <h3 className="font-bold text-sm">
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-2.5 sm:p-4">
+              <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[92vh] flex flex-col border border-slate-200 overflow-hidden">
+                <div className="bg-slate-900 text-white px-4 sm:px-5 py-3.5 flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Edit3 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <h3 className="font-bold text-sm truncate">
                       {isAm ? 'ምድብ አድስ' : 'Edit Category'}
                     </h3>
                   </div>
-                  <button onClick={() => setEditingCategory(null)} className="text-slate-400 hover:text-white cursor-pointer">✕</button>
+                  <button onClick={() => setEditingCategory(null)} className="text-slate-400 hover:text-white cursor-pointer shrink-0">✕</button>
                 </div>
 
-                <form onSubmit={handleSaveEditCategory} className="p-5 space-y-4 text-xs">
+                <form onSubmit={handleSaveEditCategory} className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1">
                   <div>
                     <label className="font-semibold text-slate-700 mb-1 block">
                       {isAm ? 'የምድቡ ስም *' : 'Category Name *'}
@@ -896,7 +875,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                     />
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input
                         type="checkbox"
@@ -934,11 +913,11 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                     </label>
                   </div>
 
-                  <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                  <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => setEditingCategory(null)}
-                      className="px-3 py-1.5 text-slate-600 hover:text-slate-800 cursor-pointer"
+                      className="px-3 py-1.5 text-slate-600 hover:text-slate-800 cursor-pointer text-center"
                     >
                       {isAm ? 'ሰርዝ' : 'Cancel'}
                     </button>
@@ -956,7 +935,8 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
 
           {/* Categories Table */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
-            <table className="w-full text-left text-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[11px] font-semibold">
                 <tr>
                   <th className="px-4 py-3">{isAm ? 'የምድብ ስም' : 'Category Name'}</th>
@@ -1039,6 +1019,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                 })}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -1111,7 +1092,8 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
 
           {/* Generics Table */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
-            <table className="w-full text-left text-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[11px] font-semibold">
                 <tr>
                   <th className="px-4 py-3">{isAm ? 'የጄኔሪክ ስም' : 'INN Generic Substance'}</th>
@@ -1145,6 +1127,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -1154,7 +1137,8 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
       {/* ==================================================== */}
       {activeTab === 'MANUFACTURERS' && (
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
-          <table className="w-full text-left text-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[11px] font-semibold">
               <tr>
                 <th className="px-4 py-3">{isAm ? 'የአምራች ስም' : 'Manufacturer Name'}</th>
@@ -1175,7 +1159,8 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                 </tr>
               ))}
             </tbody>
-          </table>
+            </table>
+          </div>
         </div>
       )}
 
@@ -1184,7 +1169,8 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
       {/* ==================================================== */}
       {activeTab === 'SUPPLIERS' && (
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
-          <table className="w-full text-left text-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[11px] font-semibold">
               <tr>
                 <th className="px-4 py-3">{isAm ? 'የአቅራቢ ስም' : 'Supplier Name'}</th>
@@ -1207,7 +1193,8 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                 </tr>
               ))}
             </tbody>
-          </table>
+            </table>
+          </div>
         </div>
       )}
 
@@ -1216,7 +1203,8 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
       {/* ==================================================== */}
       {activeTab === 'UNITS' && (
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
-          <table className="w-full text-left text-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[11px] font-semibold">
               <tr>
                 <th className="px-4 py-3">{isAm ? 'የአሃድ ስም' : 'Unit Name'}</th>
@@ -1241,7 +1229,8 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                 </tr>
               ))}
             </tbody>
-          </table>
+            </table>
+          </div>
         </div>
       )}
     </div>

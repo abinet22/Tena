@@ -10,7 +10,7 @@ import {
 import {
   Product, Batch, StockBalance, Generic, Location,
   SalesInvoice, SalesItem, HeldBill, PaymentSplit,
-  Customer, RoleCode, Category, AuditLog, StockMovement
+  Customer, RoleCode, Category, AuditLog, StockMovement, User as PharmacyUser
 } from '../types/pharmacy';
 import { allocateBatchesFefo, sanitizePriceForRole } from '../utils/stockEngine';
 import { formatDualDate, formatEthiopianDate } from '../utils/ethiopianCalendar';
@@ -25,6 +25,8 @@ interface POSViewProps {
   generics: Generic[];
   categories: Category[];
   locations: Location[];
+  accessibleLocations?: Location[];
+  currentLocation?: Location;
   customers: Customer[];
   setCustomers: React.Dispatch<React.SetStateAction<Customer[]>>;
   salesInvoices: SalesInvoice[];
@@ -34,6 +36,7 @@ interface POSViewProps {
   tinNumber?: string;
   licenseNumber?: string;
   currentRole: RoleCode;
+  currentUser?: PharmacyUser | null;
   language: 'en' | 'am';
   stockMovements?: StockMovement[];
   setStockMovements?: React.Dispatch<React.SetStateAction<StockMovement[]>>;
@@ -48,6 +51,8 @@ export const POSView: React.FC<POSViewProps> = ({
   generics,
   categories,
   locations,
+  accessibleLocations,
+  currentLocation,
   customers,
   setCustomers,
   salesInvoices,
@@ -57,6 +62,7 @@ export const POSView: React.FC<POSViewProps> = ({
   tinNumber,
   licenseNumber,
   currentRole,
+  currentUser,
   language,
   stockMovements = [],
   setStockMovements,
@@ -150,14 +156,55 @@ export const POSView: React.FC<POSViewProps> = ({
     searchInputRef.current?.focus();
   }, []);
 
-  // Target locations (Purchases go to Store; POS dispenses strictly from Dispensary)
-  const dispLoc = locations.find((l) => l.type === 'DISPENSARY') || locations[0];
-  const storeLoc = locations.find((l) => l.type === 'STORE') || locations[0];
+  // Scoped tenant & branch resolution
+  const tenantProducts = products.filter((p) => p.tenantId === currentTenantId);
+  const tenantCustomers = customers.filter((c) => c.tenantId === currentTenantId);
+  const tenantLocations = locations.filter((l) => l.tenantId === currentTenantId);
+  const scopedPool =
+    accessibleLocations && accessibleLocations.length > 0 ? accessibleLocations : tenantLocations;
+
+  // Resolve active Dispensary from currentLocation or active branch (with safe fallback)
+  const fallbackDispLocation: Location = {
+    id: '',
+    tenantId: currentTenantId,
+    name: `${currentTenantName} Dispensary`,
+    code: 'DISP-01',
+    type: 'DISPENSARY',
+    isDefault: true,
+    isActive: true,
+  };
+
+  const dispLoc: Location =
+    (currentLocation?.type === 'DISPENSARY' && currentLocation.tenantId === currentTenantId
+      ? currentLocation
+      : undefined) ||
+    (currentLocation?.branchName
+      ? scopedPool.find(
+          (l) => l.type === 'DISPENSARY' && l.branchName === currentLocation.branchName
+        )
+      : undefined) ||
+    scopedPool.find((l) => l.type === 'DISPENSARY' && l.isDefault) ||
+    scopedPool.find((l) => l.type === 'DISPENSARY') ||
+    scopedPool[0] ||
+    tenantLocations[0] ||
+    locations[0] ||
+    fallbackDispLocation;
+
+  // Resolve replenishment Store (same branch Store first, else tenant Central Store)
+  const storeLoc: Location =
+    (dispLoc.branchName
+      ? tenantLocations.find((l) => l.type === 'STORE' && l.branchName === dispLoc.branchName)
+      : undefined) ||
+    tenantLocations.find((l) => l.type === 'STORE') ||
+    dispLoc;
+
+  const actorName = currentUser?.fullName || (currentRole === 'SALES_MANAGER' ? 'Sales Manager' : 'Dispensing Pharmacist');
+  const actorRoleLabel = currentRole === 'ADMIN' ? 'Pharmacy Owner / Admin' : currentRole === 'SALES_MANAGER' ? 'Sales Manager' : 'Cashier / Dispenser';
 
   const now = new Date();
 
   // Search Results
-  const searchResults = products.filter((prod) => {
+  const searchResults = tenantProducts.filter((prod) => {
     if (!searchQuery.trim()) return false;
     const q = searchQuery.toLowerCase();
     const gen = generics.find((g) => g.id === prod.genericId);
@@ -270,6 +317,10 @@ export const POSView: React.FC<POSViewProps> = ({
   // Add Product to Cart with FEFO Auto-Allocation
   // ------------------------------------------------------------------
   const handleAddToCart = (product: Product, unitType: 'BASE' | 'SECONDARY' | 'TERTIARY' = 'BASE') => {
+    if (!dispLoc.id) {
+      setInlineError('No active Dispensary location is configured for this pharmacy branch.');
+      return;
+    }
     let multiplier = 1;
     if (unitType === 'SECONDARY' && product.secondaryRatio) multiplier = product.secondaryRatio;
     if (unitType === 'TERTIARY' && product.tertiaryRatio) multiplier = product.tertiaryRatio;
@@ -387,7 +438,7 @@ export const POSView: React.FC<POSViewProps> = ({
         unitCost: 0,
         unitPrice: 0,
         notes: `Urgent POS replenishment: Transferred ${qtyToTransfer} units from Store to Ground Dispensary counter.`,
-        performedByUserId: 'u-3',
+        performedByUserId: currentUser?.id || 'u-4',
         createdAt: nowIso,
       };
       setStockMovements((prev) => [transferMovement, ...prev]);
@@ -396,8 +447,8 @@ export const POSView: React.FC<POSViewProps> = ({
     if (onAddAuditLog) {
       onAddAuditLog(createAuditLog({
         tenantId: currentTenantId,
-        userName: 'Hiwot Girma (Pharmacist)',
-        userRole: 'Cashier / Dispenser',
+        userName: actorName,
+        userRole: actorRoleLabel,
         action: 'STORE_TRANSFER_APPROVED',
         entity: 'StockBalance',
         entityId: product.id,
@@ -407,7 +458,7 @@ export const POSView: React.FC<POSViewProps> = ({
         locationId: dispLoc.id,
         locationName: dispLoc.name,
         efdaComplianceCode: 'EFDA-INTERNAL-CHAIN-05',
-        reason: `Instant stock replenishment from Central Store (${storeLoc.name}) to Ground Retail Dispensary to fulfill checkout demand.`,
+        reason: `Instant stock replenishment from Central Store (${storeLoc.name}) to ${dispLoc.name} to fulfill checkout demand.`,
         newValues: { transferQty: qtyToTransfer, sourceLocation: storeLoc.name, destinationLocation: dispLoc.name }
       }));
     }
@@ -477,6 +528,10 @@ export const POSView: React.FC<POSViewProps> = ({
   // ------------------------------------------------------------------
   const handleCompleteSale = () => {
     if (cartItems.length === 0) return;
+    if (!dispLoc.id) {
+      setInlineError('No active Dispensary location is configured for this pharmacy branch.');
+      return;
+    }
 
     const invoiceNumber = `INV-${now.getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
 
@@ -540,7 +595,7 @@ export const POSView: React.FC<POSViewProps> = ({
         unitCost: 0,
         unitPrice: item.unitPrice,
         notes: `Retail POS sale. Batch: ${item.batchNumber} (Exp: ${item.expiryDate})`,
-        performedByUserId: 'u-3',
+        performedByUserId: currentUser?.id || 'u-4',
         createdAt: nowIso,
       }));
       setStockMovements((prev) => [...posMovements, ...prev]);
@@ -562,7 +617,7 @@ export const POSView: React.FC<POSViewProps> = ({
       tenantId: currentTenantId,
       invoiceNumber,
       locationId: dispLoc.id,
-      cashierName: 'Hiwot Girma (Pharmacist)',
+      cashierName: actorName,
       customerName: selectedCustomer?.fullName || 'Walk-in Retail Patient',
       customerPhone: selectedCustomer?.phone,
       customerId: selectedCustomer?.id,
@@ -593,8 +648,8 @@ export const POSView: React.FC<POSViewProps> = ({
       onAddAuditLog(
         createAuditLog({
           tenantId: currentTenantId,
-          userName: 'Hiwot Girma',
-          userRole: 'Cashier / Dispenser',
+          userName: actorName,
+          userRole: actorRoleLabel,
           action: hasControlled ? 'CONTROLLED_DRUG_DISPENSE' : 'SALE_COMPLETED',
           entity: 'SalesInvoice',
           entityId: invoiceNumber,
@@ -631,28 +686,28 @@ export const POSView: React.FC<POSViewProps> = ({
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* LEFT COLUMN: Fast Product & Generic Search, Substitution, and Quick Grid */}
       <div className="lg:col-span-7 space-y-4">
-        {/* Dispensary Active Notice & Held Bills Bar */}
-        <div className="bg-emerald-950 text-white px-4 py-2.5 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2 shadow-xs border border-emerald-800">
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
-            <span className="font-bold">Active POS Dispensing Shelf:</span>
-            <span className="text-emerald-200">{dispLoc.name} ({dispLoc.code})</span>
+        {/* Clean Dispensary Context Bar */}
+        <div className="bg-white border border-slate-200 px-4 py-3 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="font-display text-base font-bold text-slate-900">Dispensing POS</h1>
+            <span className="text-slate-300">·</span>
+            <span className="text-slate-600 truncate">
+              {dispLoc.name} ({dispLoc.code})
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
             {heldBills.length > 0 && (
               <button
+                type="button"
                 onClick={() => setShowHeldBillsModal(true)}
-                className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-lg flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer animate-pulse"
+                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                <PauseCircle className="w-3.5 h-3.5 text-slate-950" />
+                <PauseCircle className="w-3.5 h-3.5" />
                 <span>{heldBills.length} Held Bill{heldBills.length === 1 ? '' : 's'}</span>
               </button>
             )}
-
-            <span className="text-[11px] bg-emerald-800/90 px-2 py-0.5 rounded font-mono text-emerald-300">
-              FEFO Enforced
-            </span>
+            <span className="text-xs text-emerald-700 font-medium">FEFO Active</span>
           </div>
         </div>
 
@@ -744,7 +799,7 @@ export const POSView: React.FC<POSViewProps> = ({
                 )}
               </div>
             ) : (
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-rose-700 font-bold">
                   Zero stock available across Store and Dispensary!
                 </span>
@@ -764,7 +819,7 @@ export const POSView: React.FC<POSViewProps> = ({
 
         {/* Live Search Results or Quick Catalog Grid */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-          <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
+          <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-bold text-slate-700">
               {searchQuery ? `Search Results (${searchResults.length})` : 'Popular Dispensary Medications'}
             </span>
@@ -772,7 +827,7 @@ export const POSView: React.FC<POSViewProps> = ({
           </div>
 
           <div className="divide-y divide-slate-100 max-h-[500px] overflow-y-auto">
-            {(searchQuery ? searchResults : products).map((prod) => {
+            {(searchQuery ? searchResults : tenantProducts).map((prod) => {
               const gen = generics.find((g) => g.id === prod.genericId);
               const dispStock = stockBalances
                 .filter((b) => b.locationId === dispLoc.id && b.productId === prod.id)
@@ -795,9 +850,9 @@ export const POSView: React.FC<POSViewProps> = ({
               return (
                 <div
                   key={prod.id}
-                  className="p-3.5 hover:bg-slate-50/90 transition-colors flex flex-wrap items-center justify-between gap-3 text-xs"
+                  className="p-3 sm:p-3.5 hover:bg-slate-50/90 transition-colors flex flex-wrap items-center justify-between gap-3 text-xs"
                 >
-                  <div className="flex-1 min-w-[240px]">
+                  <div className="w-full sm:w-auto sm:flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-bold text-slate-900 text-sm">
                         {prod.brandName} {prod.strength ? `(${prod.strength})` : ''}
@@ -808,8 +863,8 @@ export const POSView: React.FC<POSViewProps> = ({
                         </span>
                       )}
                       {daysLeft !== null && daysLeft <= 30 && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 animate-pulse">
-                          FEFO &le; {daysLeft}d left
+                        <span className="text-[11px] font-semibold text-amber-700">
+                          · {daysLeft}d to expiry
                         </span>
                       )}
                     </div>
@@ -840,7 +895,7 @@ export const POSView: React.FC<POSViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                     {/* Generic Substitutes button */}
                     {prod.genericId && (
                       <button
@@ -880,7 +935,7 @@ export const POSView: React.FC<POSViewProps> = ({
 
       {/* RIGHT COLUMN: Active Cart, Customer Credit, Hold Bill & Checkout */}
       <div className="lg:col-span-5">
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 text-xs flex flex-col max-h-[calc(100vh-110px)] overflow-hidden">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 sm:p-4 text-xs flex flex-col lg:sticky lg:top-16 lg:max-h-[calc(100vh-96px)] overflow-hidden">
           {/* Cart Header */}
           <div className="flex items-center justify-between pb-2.5 border-b border-slate-200 shrink-0">
             <div className="flex items-center gap-2">
@@ -903,7 +958,7 @@ export const POSView: React.FC<POSViewProps> = ({
 
           {/* Cart Items List */}
           {cartItems.length === 0 ? (
-            <div className="py-10 text-center text-slate-400 space-y-2 flex-1 flex flex-col justify-center">
+            <div className="py-8 lg:py-10 text-center text-slate-400 space-y-2 flex-1 flex flex-col justify-center">
               <ShoppingCart className="w-9 h-9 text-slate-300 mx-auto" />
               <div className="font-semibold text-slate-700">The cart is currently empty</div>
               <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
@@ -911,7 +966,7 @@ export const POSView: React.FC<POSViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className="space-y-3 flex-1 overflow-y-auto max-h-[280px] divide-y divide-slate-100 pr-1 py-1">
+            <div className="space-y-3 lg:flex-1 lg:overflow-y-auto lg:max-h-[280px] divide-y divide-slate-100 pr-1 py-1">
               {cartItems.map((item, idx) => {
                 const prod = products.find((p) => p.id === item.productId);
                 const expiryDiff = Math.ceil(
@@ -944,23 +999,23 @@ export const POSView: React.FC<POSViewProps> = ({
                       </div>
 
                       {/* Quantity Stepper and Unit Price */}
-                      <div className="text-[11px] text-slate-600 mt-2 flex items-center gap-2">
+                      <div className="text-[11px] text-slate-600 mt-2 flex flex-wrap items-center gap-2">
                         <div className="flex items-center gap-1 border border-slate-300 rounded-lg p-0.5 bg-slate-50">
                           <button
                             type="button"
                             onClick={() => handleUpdateCartItemQty(idx, -1)}
-                            className="w-5 h-5 flex items-center justify-center rounded bg-white hover:bg-slate-200 text-slate-800 font-bold border border-slate-200 cursor-pointer text-xs"
+                            className="w-6 h-6 flex items-center justify-center rounded bg-white hover:bg-slate-200 text-slate-800 font-bold border border-slate-200 cursor-pointer text-xs"
                             title="Decrease quantity"
                           >
                             -
                           </button>
-                          <span className="font-bold text-xs px-1 min-w-[20px] text-center text-slate-900">
+                          <span className="font-bold text-xs px-1.5 min-w-[20px] text-center text-slate-900">
                             {item.quantityInUnit}
                           </span>
                           <button
                             type="button"
                             onClick={() => handleUpdateCartItemQty(idx, 1)}
-                            className="w-5 h-5 flex items-center justify-center rounded bg-white hover:bg-slate-200 text-slate-800 font-bold border border-slate-200 cursor-pointer text-xs"
+                            className="w-6 h-6 flex items-center justify-center rounded bg-white hover:bg-slate-200 text-slate-800 font-bold border border-slate-200 cursor-pointer text-xs"
                             title="Increase quantity"
                           >
                             +
@@ -992,7 +1047,7 @@ export const POSView: React.FC<POSViewProps> = ({
           )}
 
           {/* Sticky Cart Footer: Customer Selection, Bill Breakdown & Pay Button */}
-          <div className="shrink-0 sticky bottom-0 bg-white border-t border-slate-200 pt-3 space-y-2 mt-auto">
+          <div className="shrink-0 lg:sticky lg:bottom-0 bg-white border-t border-slate-200 pt-3 space-y-2 mt-3 lg:mt-auto">
             {/* Customer Selection for Credit Account & Prescription */}
             <div>
               <label className="text-slate-700 text-xs font-semibold block mb-1">
@@ -1002,13 +1057,13 @@ export const POSView: React.FC<POSViewProps> = ({
                 aria-label="Select Customer"
                 value={selectedCustomer?.id || ''}
                 onChange={(e) => {
-                  const cust = customers.find((c) => c.id === e.target.value);
+                  const cust = tenantCustomers.find((c) => c.id === e.target.value);
                   setSelectedCustomer(cust || null);
                 }}
                 className="w-full px-2.5 py-1 rounded-lg border border-slate-200 text-xs bg-white text-slate-800 font-medium"
               >
                 <option value="">Walk-in Retail Patient</option>
-                {customers.map((c) => (
+                {tenantCustomers.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.fullName} (Debt: {c.currentDebt.toFixed(2)} / Limit: {c.creditLimit.toFixed(2)} ETB)
                   </option>
@@ -1064,24 +1119,24 @@ export const POSView: React.FC<POSViewProps> = ({
 
       {/* CHECKOUT & SPLIT PAYMENT MODAL */}
       {showCheckoutModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
-            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <CreditCard className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-bold text-sm">Ethiopian Payment Checkout & Receipt</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-2.5 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="bg-slate-900 text-white px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <CreditCard className="w-5 h-5 text-emerald-400 shrink-0" />
+                <h3 className="font-bold text-sm truncate">Ethiopian Payment Checkout & Receipt</h3>
               </div>
-              <button onClick={() => setShowCheckoutModal(false)} className="text-slate-400 hover:text-white cursor-pointer">✕</button>
+              <button onClick={() => setShowCheckoutModal(false)} className="text-slate-400 hover:text-white cursor-pointer p-1">✕</button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-4 text-xs">
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs">
               {/* Grand Total Header */}
-              <div className="bg-emerald-50 border border-emerald-200 p-3.5 rounded-xl flex items-center justify-between">
+              <div className="bg-emerald-50 border border-emerald-200 p-3.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <span className="font-medium text-emerald-900 block text-xs">Total Amount Due:</span>
                   <span className="text-xl font-extrabold text-emerald-800">{grandTotal.toFixed(2)} ETB</span>
                 </div>
-                <div className="flex items-center gap-1 bg-white p-1 rounded-lg border border-emerald-300">
+                <div className="flex items-center gap-1 bg-white p-1 rounded-lg border border-emerald-300 self-start sm:self-auto">
                   <button
                     type="button"
                     onClick={() => setIsSplitPaymentMode(false)}
@@ -1107,7 +1162,7 @@ export const POSView: React.FC<POSViewProps> = ({
               {!isSplitPaymentMode && (
                 <div className="space-y-3">
                   <label className="font-bold text-slate-700 block">Choose Payment Channel:</label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => setSinglePaymentMethod('CASH')}
@@ -1163,7 +1218,7 @@ export const POSView: React.FC<POSViewProps> = ({
 
                   {/* Cash Single Inputs */}
                   {singlePaymentMethod === 'CASH' && (
-                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 grid grid-cols-2 gap-3">
+                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="font-semibold text-slate-700 mb-1 block">Cash Tendered (ETB)</label>
                         <input
@@ -1186,7 +1241,7 @@ export const POSView: React.FC<POSViewProps> = ({
                   {singlePaymentMethod === 'TELEBIRR' && (
                     <div className="bg-blue-50/60 p-3 rounded-xl border border-blue-200 space-y-2">
                       <div className="text-blue-900 font-bold">Telebirr Merchant Payment: *127#</div>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <input
                           type="text"
                           placeholder="Customer Mobile (+251)"
@@ -1239,7 +1294,7 @@ export const POSView: React.FC<POSViewProps> = ({
               {/* SPLIT PAYMENT MODE */}
               {isSplitPaymentMode && (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="font-bold text-slate-700">Split Payment Channels Breakdown:</label>
                     <span className={`font-bold ${splitRemainingDue === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
                       {splitRemainingDue === 0 ? '✓ Fully Covered' : `Remaining: ${splitRemainingDue.toFixed(2)} ETB`}
@@ -1248,12 +1303,12 @@ export const POSView: React.FC<POSViewProps> = ({
 
                   <div className="space-y-2">
                     {/* Split Line 1: Cash */}
-                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 grid grid-cols-12 gap-2 items-center">
-                      <div className="col-span-4 font-bold text-slate-800 flex items-center gap-1.5">
+                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <div className="sm:col-span-4 font-bold text-slate-800 flex items-center gap-1.5">
                         <Banknote className="w-4 h-4 text-emerald-600" />
                         <span>Cash</span>
                       </div>
-                      <div className="col-span-5">
+                      <div className="sm:col-span-5">
                         <input
                           type="number"
                           placeholder="Amount ETB"
@@ -1269,7 +1324,7 @@ export const POSView: React.FC<POSViewProps> = ({
                           className="w-full px-2 py-1 rounded border border-slate-300 font-bold text-slate-900"
                         />
                       </div>
-                      <div className="col-span-3 text-right">
+                      <div className="sm:col-span-3 sm:text-right">
                         <button
                           type="button"
                           onClick={() => {
@@ -1281,7 +1336,7 @@ export const POSView: React.FC<POSViewProps> = ({
                               return [...prev, { method: 'CASH', amount: remaining }];
                             });
                           }}
-                          className="text-[10px] bg-slate-200 hover:bg-slate-300 text-slate-700 px-2 py-1 rounded font-bold cursor-pointer"
+                          className="text-[10px] bg-slate-200 hover:bg-slate-300 text-slate-700 px-2.5 py-1 rounded font-bold cursor-pointer w-full sm:w-auto"
                         >
                           Fill Due
                         </button>
@@ -1289,12 +1344,12 @@ export const POSView: React.FC<POSViewProps> = ({
                     </div>
 
                     {/* Split Line 2: Telebirr */}
-                    <div className="bg-blue-50/60 p-2.5 rounded-xl border border-blue-200 grid grid-cols-12 gap-2 items-center">
-                      <div className="col-span-4 font-bold text-blue-900 flex items-center gap-1.5">
+                    <div className="bg-blue-50/60 p-2.5 rounded-xl border border-blue-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <div className="sm:col-span-4 font-bold text-blue-900 flex items-center gap-1.5">
                         <Smartphone className="w-4 h-4 text-blue-600" />
                         <span>Telebirr</span>
                       </div>
-                      <div className="col-span-5">
+                      <div className="sm:col-span-5">
                         <input
                           type="number"
                           placeholder="Amount ETB"
@@ -1310,7 +1365,7 @@ export const POSView: React.FC<POSViewProps> = ({
                           className="w-full px-2 py-1 rounded border border-slate-300 font-bold text-slate-900"
                         />
                       </div>
-                      <div className="col-span-3 text-right">
+                      <div className="sm:col-span-3 sm:text-right">
                         <button
                           type="button"
                           onClick={() => {
@@ -1322,7 +1377,7 @@ export const POSView: React.FC<POSViewProps> = ({
                               return [...prev, { method: 'TELEBIRR', amount: remaining }];
                             });
                           }}
-                          className="text-[10px] bg-blue-200 hover:bg-blue-300 text-blue-800 px-2 py-1 rounded font-bold cursor-pointer"
+                          className="text-[10px] bg-blue-200 hover:bg-blue-300 text-blue-800 px-2.5 py-1 rounded font-bold cursor-pointer w-full sm:w-auto"
                         >
                           Fill Due
                         </button>
@@ -1330,12 +1385,12 @@ export const POSView: React.FC<POSViewProps> = ({
                     </div>
 
                     {/* Split Line 3: CBE Birr */}
-                    <div className="bg-purple-50/60 p-2.5 rounded-xl border border-purple-200 grid grid-cols-12 gap-2 items-center">
-                      <div className="col-span-4 font-bold text-purple-900 flex items-center gap-1.5">
+                    <div className="bg-purple-50/60 p-2.5 rounded-xl border border-purple-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <div className="sm:col-span-4 font-bold text-purple-900 flex items-center gap-1.5">
                         <QrCode className="w-4 h-4 text-purple-600" />
                         <span>CBE Birr</span>
                       </div>
-                      <div className="col-span-5">
+                      <div className="sm:col-span-5">
                         <input
                           type="number"
                           placeholder="Amount ETB"
@@ -1351,7 +1406,7 @@ export const POSView: React.FC<POSViewProps> = ({
                           className="w-full px-2 py-1 rounded border border-slate-300 font-bold text-slate-900"
                         />
                       </div>
-                      <div className="col-span-3 text-right">
+                      <div className="sm:col-span-3 sm:text-right">
                         <button
                           type="button"
                           onClick={() => {
@@ -1363,7 +1418,7 @@ export const POSView: React.FC<POSViewProps> = ({
                               return [...prev, { method: 'CBE_BIRR', amount: remaining }];
                             });
                           }}
-                          className="text-[10px] bg-purple-200 hover:bg-purple-300 text-purple-800 px-2 py-1 rounded font-bold cursor-pointer"
+                          className="text-[10px] bg-purple-200 hover:bg-purple-300 text-purple-800 px-2.5 py-1 rounded font-bold cursor-pointer w-full sm:w-auto"
                         >
                           Fill Due
                         </button>
@@ -1372,12 +1427,12 @@ export const POSView: React.FC<POSViewProps> = ({
 
                     {/* Split Line 4: Credit Account */}
                     {selectedCustomer && (
-                      <div className="bg-amber-50 p-2.5 rounded-xl border border-amber-300 grid grid-cols-12 gap-2 items-center">
-                        <div className="col-span-4 font-bold text-amber-900 flex items-center gap-1.5">
+                      <div className="bg-amber-50 p-2.5 rounded-xl border border-amber-300 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                        <div className="sm:col-span-4 font-bold text-amber-900 flex items-center gap-1.5">
                           <User className="w-4 h-4 text-amber-600" />
                           <span>Customer Credit</span>
                         </div>
-                        <div className="col-span-5">
+                        <div className="sm:col-span-5">
                           <input
                             type="number"
                             placeholder="Amount ETB"
@@ -1393,7 +1448,7 @@ export const POSView: React.FC<POSViewProps> = ({
                             className="w-full px-2 py-1 rounded border border-slate-300 font-bold text-slate-900"
                           />
                         </div>
-                        <div className="col-span-3 text-right">
+                        <div className="sm:col-span-3 sm:text-right">
                           <button
                             type="button"
                             onClick={() => {
@@ -1405,7 +1460,7 @@ export const POSView: React.FC<POSViewProps> = ({
                                 return [...prev, { method: 'CREDIT', amount: remaining }];
                               });
                             }}
-                            className="text-[10px] bg-amber-200 hover:bg-amber-300 text-amber-900 px-2 py-1 rounded font-bold cursor-pointer"
+                            className="text-[10px] bg-amber-200 hover:bg-amber-300 text-amber-900 px-2.5 py-1 rounded font-bold cursor-pointer w-full sm:w-auto"
                           >
                             Fill Due
                           </button>
@@ -1430,18 +1485,18 @@ export const POSView: React.FC<POSViewProps> = ({
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setShowCheckoutModal(false)}
-                  className="px-4 py-2 text-slate-600 hover:text-slate-800 font-semibold cursor-pointer"
+                  className="px-4 py-2 text-slate-600 hover:text-slate-800 font-semibold cursor-pointer text-center"
                 >
                   Back
                 </button>
                 <button
                   type="button"
                   onClick={handleCompleteSale}
-                  className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
+                  className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Confirm Payment & Print Receipt</span>
@@ -1454,20 +1509,20 @@ export const POSView: React.FC<POSViewProps> = ({
 
       {/* MODAL: GENERIC BRAND SUBSTITUTIONS FINDER */}
       {selectedGenericSubstitutes && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
-            <div className="bg-indigo-950 text-white px-6 py-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <RefreshCw className="w-5 h-5 text-indigo-400" />
-                <div>
-                  <h3 className="font-bold text-sm">Generic Equivalence & Brand Substitutions</h3>
-                  <div className="text-[11px] text-indigo-300">Active INN: {selectedGenericSubstitutes.genericName}</div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-2.5 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="bg-indigo-950 text-white px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <RefreshCw className="w-5 h-5 text-indigo-400 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="font-bold text-sm truncate">Generic Equivalence & Brand Substitutions</h3>
+                  <div className="text-[11px] text-indigo-300 truncate">Active INN: {selectedGenericSubstitutes.genericName}</div>
                 </div>
               </div>
-              <button onClick={() => setSelectedGenericSubstitutes(null)} className="text-slate-400 hover:text-white cursor-pointer">✕</button>
+              <button onClick={() => setSelectedGenericSubstitutes(null)} className="text-slate-400 hover:text-white cursor-pointer p-1">✕</button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-4 text-xs">
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs">
               <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                 <span className="text-slate-500 block text-[11px]">Requested Product:</span>
                 <span className="font-bold text-slate-900 text-sm">{selectedGenericSubstitutes.originalProduct.brandName}</span>
@@ -1499,14 +1554,14 @@ export const POSView: React.FC<POSViewProps> = ({
                       return (
                         <div
                           key={sub.id}
-                          className="bg-white p-3 rounded-xl border border-slate-200 hover:border-indigo-300 transition-colors flex items-center justify-between gap-3 shadow-2xs"
+                          className="bg-white p-3 rounded-xl border border-slate-200 hover:border-indigo-300 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
                         >
                           <div>
                             <div className="font-bold text-slate-900 text-sm">{sub.brandName}</div>
                             <div className="text-[11px] text-slate-500 mt-0.5">
                               {sub.dosageForm} • {sub.countryOfOrigin || 'Ethiopia'} • Standard: {sub.standardSellingPrice || '—'} ETB
                             </div>
-                            <div className="mt-1 flex items-center gap-3 text-[11px]">
+                            <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px]">
                               <span className={`font-semibold ${dispStock > 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
                                 Dispensary Shelf: <strong>{dispStock}</strong> {sub.baseUnit}s
                               </span>
@@ -1521,7 +1576,7 @@ export const POSView: React.FC<POSViewProps> = ({
                               handleAddToCart(sub, 'BASE');
                               setSelectedGenericSubstitutes(null);
                             }}
-                            className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold text-xs shadow-2xs flex items-center gap-1 cursor-pointer"
+                            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold text-xs shadow-2xs flex items-center justify-center gap-1 cursor-pointer w-full sm:w-auto shrink-0"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             <span>Select & Add to Cart</span>
@@ -1539,17 +1594,17 @@ export const POSView: React.FC<POSViewProps> = ({
 
       {/* MODAL: HELD BILLS DRAWER */}
       {showHeldBillsModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md flex flex-col overflow-hidden border border-slate-200">
-            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-2.5 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="bg-slate-900 text-white px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <PauseCircle className="w-5 h-5 text-amber-400" />
                 <h3 className="font-bold text-sm">Parked & Held Bills ({heldBills.length})</h3>
               </div>
-              <button onClick={() => setShowHeldBillsModal(false)} className="text-slate-400 hover:text-white cursor-pointer">✕</button>
+              <button onClick={() => setShowHeldBillsModal(false)} className="text-slate-400 hover:text-white cursor-pointer p-1">✕</button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-3 text-xs max-h-[70vh]">
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-3 text-xs">
               {heldBills.length === 0 ? (
                 <div className="text-center py-8 text-slate-400">No held bills parked at this counter.</div>
               ) : (
@@ -1558,7 +1613,7 @@ export const POSView: React.FC<POSViewProps> = ({
                   return (
                     <div
                       key={bill.id}
-                      className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex items-center justify-between gap-3 shadow-2xs"
+                      className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
                     >
                       <div>
                         <div className="font-bold text-slate-900 text-xs">{bill.token}</div>
@@ -1568,10 +1623,10 @@ export const POSView: React.FC<POSViewProps> = ({
                         <div className="font-bold text-emerald-700 mt-1">{billTotal.toFixed(2)} ETB</div>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 w-full sm:w-auto justify-end">
                         <button
                           onClick={() => handleRecallBill(bill)}
-                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs flex items-center gap-1 cursor-pointer"
+                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs flex items-center gap-1 cursor-pointer flex-1 sm:flex-none justify-center"
                         >
                           <PlayCircle className="w-3.5 h-3.5" />
                           <span>Recall Bill</span>
@@ -1595,21 +1650,21 @@ export const POSView: React.FC<POSViewProps> = ({
 
       {/* MODAL: ETHIOPIAN THERMAL RECEIPT (80mm STANDARD FORMAT) */}
       {showReceiptModal && lastCompletedInvoice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm flex flex-col overflow-hidden border border-slate-200">
-            <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-2.5 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between shrink-0">
               <span className="font-bold text-xs flex items-center gap-1.5">
                 <Printer className="w-4 h-4 text-emerald-400" />
                 <span>Thermal Receipt Preview (80mm)</span>
               </span>
-              <button onClick={() => setShowReceiptModal(false)} className="text-slate-400 hover:text-white cursor-pointer">✕</button>
+              <button onClick={() => setShowReceiptModal(false)} className="text-slate-400 hover:text-white cursor-pointer p-1">✕</button>
             </div>
 
             {/* Simulated 80mm Thermal Receipt */}
-            <div className="p-6 overflow-y-auto space-y-3 font-mono text-xs text-slate-900 bg-amber-50/20 border-b border-slate-200">
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-3 font-mono text-xs text-slate-900 bg-amber-50/20 border-b border-slate-200">
               <div className="text-center space-y-0.5 pb-2 border-b border-dashed border-slate-300">
                 <h4 className="font-bold text-sm font-sans">{currentTenantName}</h4>
-                <div className="text-[11px] text-slate-600">Front Dispensary Counter • Bole Main</div>
+                <div className="text-[11px] text-slate-600">{dispLoc?.name} • {dispLoc?.branchName || 'Retail'}</div>
                 <div className="text-[10px] text-slate-500">TIN: {tinNumber || '0029384756'} | EFDA: {licenseNumber || 'EFDA/LIC/0982'}</div>
                 <div className="text-[10px] text-slate-500">Tel: +251 911 234 567</div>
               </div>

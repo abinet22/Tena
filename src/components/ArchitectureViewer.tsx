@@ -327,16 +327,16 @@ export class PrismaService extends PrismaClient {
 
       {/* Code Container */}
       <div className="bg-slate-950 text-slate-200 rounded-2xl overflow-hidden border border-slate-800 shadow-md">
-        <div className="bg-slate-900 px-4 py-3 flex items-center justify-between border-b border-slate-800 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-emerald-400 font-semibold">{currentFile.path}</span>
-            <span className="text-slate-500">•</span>
+        <div className="bg-slate-900 px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 text-xs">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+            <span className="font-mono text-emerald-400 font-semibold break-all">{currentFile.path}</span>
+            <span className="text-slate-500 hidden sm:inline">•</span>
             <span className="text-slate-400">{currentFile.title}</span>
           </div>
 
           <button
             onClick={handleCopy}
-            className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+            className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors shrink-0 cursor-pointer"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
             <span>{copied ? 'Copied' : 'Copy Code'}</span>

@@ -181,47 +181,42 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-2.5 sm:p-4">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
         {/* Header */}
-        <div className="bg-gradient-to-r from-emerald-800 to-teal-800 text-white px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-emerald-700/60 flex items-center justify-center">
-              {productType === 'MEDICINE' ? <Pill className="w-5 h-5 text-white" /> : <Package className="w-5 h-5 text-white" />}
-            </div>
-            <div>
-              <h2 className="text-base font-bold">
-                {productToEdit
-                  ? (language === 'am' ? 'መድሃኒት / እቃ አድስ' : 'Edit Product')
-                  : (language === 'am' ? 'አዲስ መድሃኒት ወይም አጠቃላይ እቃ መዝግብ' : 'Register New Medicine or General Item')}
-              </h2>
-              <p className="text-xs text-emerald-100">
-                Ethiopian Food & Drug Authority (EFDA) compliant catalog definition
-              </p>
-            </div>
+        <div className="bg-white border-b border-slate-200 px-5 sm:px-6 py-4 flex items-center justify-between gap-2 shrink-0">
+          <div className="min-w-0">
+            <h2 className="font-display text-base font-bold text-slate-900 truncate">
+              {productToEdit
+                ? (language === 'am' ? 'መድሃኒት / እቃ አድስ' : 'Edit Catalog Item')
+                : (language === 'am' ? 'አዲስ መድሃኒት ወይም እቃ መዝግብ' : 'Add Medicine or Item')}
+            </h2>
+            <p className="text-xs text-slate-500 truncate mt-0.5">
+              Define product details, generic active ingredient, and packaging units.
+            </p>
           </div>
-          <button onClick={onClose} className="text-emerald-200 hover:text-white p-1 rounded-lg">
+          <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700 p-1 rounded-lg shrink-0 cursor-pointer" aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-5 flex-1 text-xs">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-6 overflow-y-auto space-y-5 flex-1 text-xs">
           {/* Product Type Toggle */}
-          <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 border border-slate-200">
+          <div className="bg-slate-100 p-1 rounded-xl flex flex-col sm:flex-row items-stretch sm:items-center gap-1 border border-slate-200">
             <button
               type="button"
               onClick={() => {
                 setProductType('MEDICINE');
                 setBaseUnit('Capsule');
               }}
-              className={`flex-1 py-2 rounded-lg font-bold flex items-center justify-center gap-2 transition-all ${
+              className={`flex-1 py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
                 productType === 'MEDICINE'
                   ? 'bg-white text-emerald-800 shadow-xs border border-emerald-300'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Pill className="w-4 h-4 text-emerald-600" />
+              <Pill className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>Medicine (መድሃኒት)</span>
             </button>
             <button
@@ -230,13 +225,13 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 setProductType('GENERAL');
                 setBaseUnit('Can');
               }}
-              className={`flex-1 py-2 rounded-lg font-bold flex items-center justify-center gap-2 transition-all ${
+              className={`flex-1 py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-2 transition-all cursor-pointer text-center ${
                 productType === 'GENERAL'
                   ? 'bg-white text-teal-800 shadow-xs border border-teal-300'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Package className="w-4 h-4 text-teal-600" />
+              <Package className="w-4 h-4 text-teal-600 shrink-0" />
               <span>General Product (Baby Milk, Diapers, Cosmetics)</span>
             </button>
           </div>
@@ -267,7 +262,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
               {/* Dynamic Category Flags Pill */}
               {selectedCategory && (
-                <div className="bg-slate-50 border border-slate-200 rounded-lg p-2 flex items-center gap-3 text-[11px] text-slate-600">
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
                   <span className="font-medium text-slate-700">Category Flags:</span>
                   <span className={`px-1.5 py-0.5 rounded font-semibold ${selectedCategory.trackBatch ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}>
                     {selectedCategory.trackBatch ? '✓ Batch Tracked' : '✗ No Batch'}
@@ -513,7 +508,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
           {/* Unit Conversions Engine (Box -> Strip -> Tablet) */}
           <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-            <div className="flex items-center justify-between pb-1 border-b border-slate-200">
+            <div className="flex flex-wrap items-center justify-between gap-1 pb-1 border-b border-slate-200">
               <span className="font-bold text-slate-800 text-xs">
                 Multi-Tier Packaging & Unit Conversions
               </span>
@@ -541,15 +536,15 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 <label className="font-semibold text-slate-700 mb-1 block">
                   Secondary Unit (e.g. Strip)
                 </label>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-2">
                   <input
                     type="text"
                     value={secondaryUnit}
                     onChange={(e) => setSecondaryUnit(e.target.value)}
                     placeholder="Strip"
-                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300"
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-slate-300"
                   />
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     <span className="text-slate-400">=</span>
                     <input
                       type="number"
@@ -567,15 +562,15 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 <label className="font-semibold text-slate-700 mb-1 block">
                   Tertiary Unit (e.g. Box / Carton)
                 </label>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-2">
                   <input
                     type="text"
                     value={tertiaryUnit}
                     onChange={(e) => setTertiaryUnit(e.target.value)}
                     placeholder="Box"
-                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300"
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-slate-300"
                   />
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     <span className="text-slate-400">=</span>
                     <input
                       type="number"
@@ -636,19 +631,19 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           </div>
 
           {/* Actions */}
-          <div className="flex items-center justify-between pt-3 border-t border-slate-200">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-3 border-t border-slate-200">
             {conversionError ? (
               <span className="text-xs font-bold text-rose-600 flex items-center gap-1">
-                <AlertCircle className="w-4 h-4" />
+                <AlertCircle className="w-4 h-4 shrink-0" />
                 {conversionError}
               </span>
-            ) : <span />}
+            ) : <span className="hidden sm:inline" />}
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-slate-600 hover:text-slate-800 font-semibold cursor-pointer"
+                className="px-4 py-2 text-slate-600 hover:text-slate-800 font-semibold cursor-pointer text-center"
               >
                 Cancel
               </button>

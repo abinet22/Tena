@@ -59,8 +59,24 @@ export const ProductsRegisterView: React.FC<ProductsRegisterViewProps> = ({
   const canEditProducts = currentRole === 'ADMIN' || currentRole === 'INVENTORY_MANAGER';
   const isCashier = currentRole === 'CASHIER_PHARMACIST';
 
+  // Deduplicate products: show tenant's own catalog items + EFDA_MASTER defaults (preferring tenant's copy)
+  const visibleCatalogProducts = React.useMemo(() => {
+    const map = new Map<string, Product>();
+    const combined = [
+      ...products.filter((p) => p.tenantId === 'EFDA_MASTER'),
+      ...products.filter((p) => p.tenantId === currentTenantId),
+    ];
+    combined.forEach((p) => {
+      const key = p.brandName.trim().toLowerCase();
+      if (!map.has(key) || p.tenantId === currentTenantId) {
+        map.set(key, p);
+      }
+    });
+    return Array.from(map.values());
+  }, [products, currentTenantId]);
+
   // Filter products
-  const filteredProducts = products.filter((prod) => {
+  const filteredProducts = visibleCatalogProducts.filter((prod) => {
     // Type filter
     if (selectedType !== 'ALL' && prod.productType !== selectedType) return false;
 
@@ -248,36 +264,18 @@ export const ProductsRegisterView: React.FC<ProductsRegisterViewProps> = ({
   };
 
   return (
-    <div className="space-y-4">
-      {/* Pharmacy Company Scope Attribution */}
-      {currentTenant && (
-        <div className="bg-slate-900 text-white px-4 py-3 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs border border-slate-800 shadow-xs">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center font-bold">
-              <Building2 className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-slate-100">{currentTenant.name}</span>
-                <span className="bg-emerald-500/20 text-emerald-300 text-[10px] px-1.5 py-0.2 rounded border border-emerald-500/30 font-mono">
-                  {currentTenant.licenseNumber}
-                </span>
-                <span className="text-[10px] text-slate-400">
-                  TIN: {currentTenant.tinNumber}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400">
-                {language === 'am' ? 'የዚህ ፋርማሲ የመድሃኒቶችና እቃዎች ካታሎግ' : 'Formulary & Item Master Catalog configured for this pharmacy tenant'}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 text-[11px]">
-            <span className="text-slate-400">{currentTenant.city}, {currentTenant.subCity || 'Main'}</span>
-            <span className="text-slate-600">•</span>
-            <span className="text-emerald-400 font-semibold">{filteredProducts.length} items registered</span>
-          </div>
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
+            {isAm ? 'የመድኃኒት ካታሎግ' : 'Medicine Catalog'}
+          </h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            {filteredProducts.length} registered items · EFDA defaults &amp; pharmacy formulary.
+          </p>
         </div>
-      )}
+      </div>
 
       {/* Import Notification Banner */}
       {importStatus && (
@@ -292,19 +290,19 @@ export const ProductsRegisterView: React.FC<ProductsRegisterViewProps> = ({
 
       {/* Dry Run Preview Modal */}
       {dryRunPreview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fadeIn">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-slate-200 overflow-hidden">
-            <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-bold text-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-2.5 sm:p-4 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[92vh] flex flex-col border border-slate-200 overflow-hidden">
+            <div className="bg-slate-900 text-white px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileSpreadsheet className="w-5 h-5 text-emerald-400 shrink-0" />
+                <h3 className="font-bold text-sm truncate">
                   {isAm ? 'የመድሃኒቶች ማስገቢያ ቅድመ-ዕይታ' : 'Products Import Dry-Run Analysis'}
                 </h3>
               </div>
-              <button onClick={() => setDryRunPreview(null)} className="text-slate-400 hover:text-white cursor-pointer">✕</button>
+              <button onClick={() => setDryRunPreview(null)} className="text-slate-400 hover:text-white cursor-pointer p-1 shrink-0">✕</button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs">
+            <div className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1">
               <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl text-emerald-900 space-y-1">
                 <div className="font-bold text-sm">
                   {dryRunPreview.totalRows} {isAm ? 'ረድፎች በኤክሴል ተገኝተዋል' : 'Rows Analyzed from Sheet'}
@@ -316,7 +314,7 @@ export const ProductsRegisterView: React.FC<ProductsRegisterViewProps> = ({
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="bg-emerald-100/70 border border-emerald-300 p-3 rounded-xl text-center">
                   <span className="text-[11px] text-emerald-800 font-semibold block">
                     {isAm ? 'አዲስ የሚመዘገቡ' : 'New Products'}
@@ -335,18 +333,18 @@ export const ProductsRegisterView: React.FC<ProductsRegisterViewProps> = ({
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
+              <div className="pt-3 border-t border-slate-100 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setDryRunPreview(null)}
-                  className="px-3 py-1.5 text-slate-600 hover:text-slate-800 font-semibold cursor-pointer"
+                  className="w-full sm:w-auto px-3 py-2 text-slate-600 hover:text-slate-800 font-semibold cursor-pointer rounded-lg hover:bg-slate-100"
                 >
                   {isAm ? 'ሰርዝ' : 'Cancel'}
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmImport}
-                  className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
+                  className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>{isAm ? 'ማስገባቱን አረጋግጥ' : 'Confirm & Apply Upsert'}</span>
@@ -358,10 +356,10 @@ export const ProductsRegisterView: React.FC<ProductsRegisterViewProps> = ({
       )}
 
       {/* Filters and Search Bar */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 flex-1 min-w-[280px]">
+      <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0 w-full">
           {/* Search Box */}
-          <div className="relative flex-1">
+          <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
             <input
               type="text"
@@ -376,7 +374,7 @@ export const ProductsRegisterView: React.FC<ProductsRegisterViewProps> = ({
           <select
             value={selectedType}
             onChange={(e) => setSelectedType(e.target.value as any)}
-            className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white text-slate-700 font-semibold"
+            className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white text-slate-700 font-semibold"
           >
             <option value="ALL">{isAm ? 'ሁሉም አይነቶች' : 'All Types'}</option>
             <option value="MEDICINE">{isAm ? 'መድሃኒት ብቻ' : 'Medicines Only'}</option>
@@ -385,12 +383,12 @@ export const ProductsRegisterView: React.FC<ProductsRegisterViewProps> = ({
         </div>
 
         {/* Right side Category & Actions */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap w-full lg:w-auto">
           {/* Category Filter */}
           <select
             value={selectedCategoryId}
             onChange={(e) => setSelectedCategoryId(e.target.value)}
-            className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white text-slate-700 font-semibold max-w-[180px] truncate"
+            className="w-full sm:w-auto sm:max-w-[180px] px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white text-slate-700 font-semibold truncate"
           >
             <option value="ALL">{isAm ? 'ሁሉም ምድቦች' : 'All Categories'}</option>
             {categories.map((c) => (

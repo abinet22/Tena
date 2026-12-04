@@ -1,6 +1,7 @@
 import React from 'react';
-import { ShieldAlert, ArrowLeft, Lock } from 'lucide-react';
+import { ShieldAlert, ArrowLeft } from 'lucide-react';
 import { RoleCode } from '../types/pharmacy';
+import { getRoleDisplayLabel } from '../utils/rbac';
 
 interface AccessDeniedViewProps {
   currentRole: RoleCode;
@@ -12,44 +13,37 @@ interface AccessDeniedViewProps {
 
 export const AccessDeniedView: React.FC<AccessDeniedViewProps> = ({
   currentRole,
-  requiredRole = 'Shop Administrator',
-  featureName = 'this administrative module',
+  requiredRole = 'Pharmacy Administrator',
+  featureName = 'this section',
   onGoBack,
   language = 'en',
 }) => {
   return (
-    <div className="min-h-[400px] flex items-center justify-center p-6">
-      <div className="max-w-md w-full bg-white rounded-2xl border border-rose-200 shadow-sm p-8 text-center space-y-4">
-        <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600">
-          <ShieldAlert className="w-8 h-8" />
+    <div className="min-h-[380px] flex items-center justify-center p-6">
+      <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-4">
+        <div className="w-12 h-12 mx-auto rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600">
+          <ShieldAlert className="w-6 h-6" />
         </div>
 
-        <div className="space-y-1">
-          <span className="text-xs font-mono font-bold tracking-wider text-rose-600 uppercase bg-rose-100/60 px-2.5 py-0.5 rounded-full">
-            403 • ACCESS RESTRICTED
-          </span>
-          <h2 className="text-lg font-bold text-slate-900 pt-1">
-            {language === 'am' ? 'ይህንን ገጽ ለማየት ፈቃድ የለዎትም' : 'Access Restricted by Role Policy'}
+        <div className="space-y-1.5">
+          <h2 className="font-display text-lg font-bold text-slate-900">
+            {language === 'am' ? 'ይህንን ገጽ ለማየት ፈቃድ የለዎትም' : 'Access Restricted'}
           </h2>
-          <p className="text-xs text-slate-500 leading-relaxed">
+          <p className="text-sm text-slate-500 leading-relaxed">
             {language === 'am'
-              ? `የአሁን ሚናዎ (${currentRole}) ይህንን ሞጁል ለማየት ፈቃድ የለውም። የሚፈለገው ሚና፡ ${requiredRole}`
-              : `Your current operational role (${currentRole}) does not have permission to view ${featureName}. Required authorization level: ${requiredRole}.`}
+              ? `የአሁን ሚናዎ (${getRoleDisplayLabel(currentRole)}) ይህንን ገጽ ለመክፈት ፈቃድ የለውም።`
+              : `Your current role (${getRoleDisplayLabel(currentRole)}) does not have permission to access ${featureName}. Required: ${requiredRole}.`}
           </p>
-        </div>
-
-        <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-600 flex items-center justify-center gap-2">
-          <Lock className="w-4 h-4 text-slate-400" />
-          <span>Zero business or patient data is exposed.</span>
         </div>
 
         {onGoBack && (
           <button
+            type="button"
             onClick={onGoBack}
-            className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="w-full py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>{language === 'am' ? 'ወደ ኋላ ተመለስ' : 'Return to Allowed View'}</span>
+            <span>{language === 'am' ? 'ወደ ዳሽቦርድ ተመለስ' : 'Back to Dashboard'}</span>
           </button>
         )}
       </div>

@@ -3,14 +3,16 @@ import {
   FileText, Plus, Truck, Warehouse, CheckCircle2,
   Calendar, ShieldAlert, AlertCircle, DollarSign, Clock, Search,
   ArrowRight, CreditCard, ChevronDown, ChevronUp, History, Smartphone,
-  QrCode, Building2, ExternalLink, Printer
+  QrCode, Building2, ExternalLink, Printer, ScanLine, Layers, Trash2
 } from 'lucide-react';
 import {
-  PurchaseOrder, GRN, GRNItem, Supplier, Product, Batch,
+  PurchaseOrder, GRN, GRNItem, Supplier, Product, Batch, Generic,
   StockBalance, StockMovement, Location, Category, RoleCode, AuditLog,
-  SupplierInvoice, SupplierPayment, SupplierInvoiceStatus
+  SupplierInvoice, SupplierPayment, SupplierInvoiceStatus, User
 } from '../types/pharmacy';
 import { validateBatchRequirements, sanitizePriceForRole } from '../utils/stockEngine';
+import { applyStoreMedicineBatchUpsert } from '../utils/storeInventoryEngine';
+import { StoreReceiptIntakeModal } from './StoreReceiptIntakeModal';
 import { formatDualDate } from '../utils/ethiopianCalendar';
 import { DualDate } from './DualDate';
 import { createAuditLog } from '../utils/auditLogger';
@@ -23,14 +25,20 @@ interface PurchasingViewProps {
   suppliers: Supplier[];
   setSuppliers: React.Dispatch<React.SetStateAction<Supplier[]>>;
   products: Product[];
+  setProducts?: React.Dispatch<React.SetStateAction<Product[]>>;
+  generics?: Generic[];
+  setGenerics?: React.Dispatch<React.SetStateAction<Generic[]>>;
   categories: Category[];
+  setCategories?: React.Dispatch<React.SetStateAction<Category[]>>;
   batches: Batch[];
   setBatches: React.Dispatch<React.SetStateAction<Batch[]>>;
   stockBalances: StockBalance[];
   setStockBalances: React.Dispatch<React.SetStateAction<StockBalance[]>>;
   locations: Location[];
+  currentLocation?: Location;
   currentTenantId: string;
   currentRole: RoleCode;
+  currentUser?: User | null;
   language: 'en' | 'am';
   supplierInvoices?: SupplierInvoice[];
   setSupplierInvoices?: React.Dispatch<React.SetStateAction<SupplierInvoice[]>>;
@@ -47,14 +55,20 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
   suppliers,
   setSuppliers,
   products,
+  setProducts,
+  generics = [],
+  setGenerics,
   categories,
+  setCategories,
   batches,
   setBatches,
   stockBalances,
   setStockBalances,
   locations,
+  currentLocation,
   currentTenantId,
   currentRole,
+  currentUser,
   language,
   supplierInvoices = [],
   setSupplierInvoices,
@@ -62,8 +76,17 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
   setStockMovements,
   onAddAuditLog,
 }) => {
+  const tenantSuppliers = suppliers.filter((s) => s.tenantId === currentTenantId);
+  const effectiveSuppliers = tenantSuppliers.length > 0 ? tenantSuppliers : suppliers;
+  const tenantProducts = products.filter((p) => p.tenantId === currentTenantId);
+  const tenantGrns = grns.filter((g) => g.tenantId === currentTenantId);
+  const tenantPos = purchaseOrders.filter((po) => po.tenantId === currentTenantId);
+  const tenantInvoices = supplierInvoices.filter((inv) => inv.tenantId === currentTenantId);
+
   const [activeTab, setActiveTab] = useState<'GRN' | 'PO' | 'PAYABLES'>('GRN');
   const [showGrnModal, setShowGrnModal] = useState(false);
+  const [showOcrModal, setShowOcrModal] = useState(false);
+  const [purchasingNotice, setPurchasingNotice] = useState<string | null>(null);
   const [showPoModal, setShowPoModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [selectedInvoiceForPayment, setSelectedInvoiceForPayment] = useState<SupplierInvoice | null>(null);
@@ -74,25 +97,46 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
   // PO -> GRN link state
   const [linkedPoId, setLinkedPoId] = useState<string | null>(null);
 
-  // GRN Form State
-  const [grnSupplierId, setGrnSupplierId] = useState(suppliers[0]?.id || '');
+  interface GrnDraftItem {
+    id: string;
+    productId: string;
+    batchNumber: string;
+    manufactureDate: string;
+    expiryDate: string;
+    quantityReceived: number;
+    unitCost: number;
+    unitSellingPrice: number;
+  }
+
+  const createDefaultGrnLine = (override?: Partial<GrnDraftItem>): GrnDraftItem => {
+    const defaultProdId = override?.productId || tenantProducts[0]?.id || products[0]?.id || '';
+    const defaultProd = products.find((p) => p.id === defaultProdId);
+    const estCost = override?.unitCost ?? 4.5;
+    return {
+      id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      productId: defaultProdId,
+      batchNumber: override?.batchNumber ?? '',
+      manufactureDate: override?.manufactureDate ?? '2024-06-01',
+      expiryDate: override?.expiryDate ?? '2027-06-30',
+      quantityReceived: override?.quantityReceived ?? 100,
+      unitCost: estCost,
+      unitSellingPrice: override?.unitSellingPrice ?? (defaultProd?.standardSellingPrice || Number((estCost * 1.5).toFixed(2))),
+    };
+  };
+
+  // GRN Form State (Multi-item per single supplier invoice)
+  const [grnSupplierId, setGrnSupplierId] = useState(effectiveSuppliers[0]?.id || '');
   const [grnInvoiceNumber, setGrnInvoiceNumber] = useState('');
-  const [grnProductId, setGrnProductId] = useState(products[0]?.id || '');
-  const [grnBatchNumber, setGrnBatchNumber] = useState('');
-  const [grnMfgDate, setGrnMfgDate] = useState('2024-06-01');
-  const [grnExpiryDate, setGrnExpiryDate] = useState('2027-06-30');
-  const [grnQty, setGrnQty] = useState(100);
-  const [grnUnitCost, setGrnUnitCost] = useState(4.50);
-  const [grnUnitSellingPrice, setGrnUnitSellingPrice] = useState(7.00);
+  const [grnItems, setGrnItems] = useState<GrnDraftItem[]>(() => [createDefaultGrnLine()]);
   const [grnNotes, setGrnNotes] = useState('Standard receipt into central quarantine store.');
   const [grnError, setGrnError] = useState<string | null>(null);
 
   // PO Form State
-  const [poSupplierId, setPoSupplierId] = useState(suppliers[0]?.id || '');
+  const [poSupplierId, setPoSupplierId] = useState(effectiveSuppliers[0]?.id || '');
   const [poNotes, setPoNotes] = useState('');
   const [poExpectedDays, setPoExpectedDays] = useState(14);
   const [poItems, setPoItems] = useState<{ productId: string; qty: number; cost: number }[]>([
-    { productId: products[0]?.id || '', qty: 500, cost: 4.50 },
+    { productId: tenantProducts[0]?.id || products[0]?.id || '', qty: 500, cost: 4.50 },
   ]);
 
   // Payment Form State
@@ -101,101 +145,215 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
   const [paymentRef, setPaymentRef] = useState('');
   const [paymentNotes, setPaymentNotes] = useState('');
 
-  // Find store warehouse location (All purchases go strictly to Store)
-  const storeLocation = locations.find((l) => l.type === 'STORE') || locations[0];
+  // Find store warehouse location for the active branch/tenant (Purchases go to Store)
+  const fallbackStoreLocation: Location = {
+    id: '',
+    tenantId: currentTenantId,
+    name: 'Central Quarantine Store',
+    code: 'STORE-01',
+    type: 'STORE',
+    isDefault: false,
+    isActive: true,
+  };
 
-  // Selected product and category in GRN modal
-  const selectedProduct = products.find((p) => p.id === grnProductId);
-  const selectedCategory = selectedProduct ? categories.find((c) => c.id === selectedProduct.categoryId) : undefined;
+  const storeLocation: Location =
+    (currentLocation?.type === 'STORE' && currentLocation.tenantId === currentTenantId
+      ? currentLocation
+      : undefined) ||
+    (currentLocation?.branchName
+      ? locations.find(
+          (l) =>
+            l.tenantId === currentTenantId &&
+            l.type === 'STORE' &&
+            l.branchName === currentLocation.branchName
+        )
+      : undefined) ||
+    locations.find((l) => l.tenantId === currentTenantId && l.type === 'STORE') ||
+    locations.find((l) => l.tenantId === currentTenantId) ||
+    locations.find((l) => l.type === 'STORE') ||
+    locations[0] ||
+    fallbackStoreLocation;
+
+  const handleOpenNewGrnModal = () => {
+    setLinkedPoId(null);
+    setGrnSupplierId(effectiveSuppliers[0]?.id || '');
+    setGrnInvoiceNumber('');
+    setGrnItems([createDefaultGrnLine()]);
+    setGrnNotes('Standard receipt into central quarantine store.');
+    setGrnError(null);
+    setShowGrnModal(true);
+  };
+
+  const handleAddGrnLine = () => {
+    // Pick next unused product if possible so adding multiple medicines is fast
+    const usedIds = new Set(grnItems.map((it) => it.productId));
+    const nextProd = tenantProducts.find((p) => !usedIds.has(p.id)) || tenantProducts[0] || products[0];
+    setGrnItems((prev) => [...prev, createDefaultGrnLine({ productId: nextProd?.id })]);
+  };
+
+  const handleUpdateGrnLine = (lineId: string, patch: Partial<GrnDraftItem>) => {
+    setGrnItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== lineId) return item;
+        const updated = { ...item, ...patch };
+        if (patch.productId && patch.unitSellingPrice === undefined) {
+          const prod = products.find((p) => p.id === patch.productId);
+          if (prod?.standardSellingPrice) {
+            updated.unitSellingPrice = prod.standardSellingPrice;
+          }
+        }
+        return updated;
+      })
+    );
+  };
+
+  const handleRemoveGrnLine = (lineId: string) => {
+    setGrnItems((prev) => (prev.length > 1 ? prev.filter((item) => item.id !== lineId) : prev));
+  };
 
   // ------------------------------------------------------------------
-  // 1. Convert PO -> GRN Intake
+  // 1. Convert PO -> GRN Intake (Supports all lines in PO)
   // ------------------------------------------------------------------
   const handleInitiateGrnFromPo = (po: PurchaseOrder) => {
     setLinkedPoId(po.id);
     setGrnSupplierId(po.supplierId);
     setGrnInvoiceNumber(`INV-${po.poNumber.replace('PO-', '')}`);
-    const firstItem = po.items[0];
-    if (firstItem) {
-      setGrnProductId(firstItem.productId);
-      const remainingQty = Math.max(1, firstItem.quantityRequested - firstItem.quantityReceived);
-      setGrnQty(remainingQty);
-      setGrnUnitCost(firstItem.unitCostEstimated);
-      const prod = products.find((p) => p.id === firstItem.productId);
-      setGrnUnitSellingPrice(prod?.standardSellingPrice || firstItem.unitCostEstimated * 1.5);
-    }
-    setGrnBatchNumber(`EPSS-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`);
+    setGrnError(null);
+
+    const pendingItems = po.items.filter((it) => it.quantityReceived < it.quantityRequested);
+    const itemsToLoad = pendingItems.length > 0 ? pendingItems : po.items;
+
+    const draftLines: GrnDraftItem[] = itemsToLoad.map((it, idx) => {
+      const remainingQty = Math.max(1, it.quantityRequested - it.quantityReceived);
+      const prod = products.find((p) => p.id === it.productId);
+      return createDefaultGrnLine({
+        productId: it.productId,
+        batchNumber: `EPSS-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900) + idx}`,
+        quantityReceived: remainingQty,
+        unitCost: it.unitCostEstimated,
+        unitSellingPrice: prod?.standardSellingPrice || Number((it.unitCostEstimated * 1.5).toFixed(2)),
+      });
+    });
+
+    setGrnItems(draftLines.length > 0 ? draftLines : [createDefaultGrnLine()]);
     setGrnNotes(`Received against Purchase Order ${po.poNumber}. Inspected physical seal and cold chain certificate.`);
     setShowGrnModal(true);
   };
 
   // ------------------------------------------------------------------
-  // 2. Create GRN into Store & Auto-Generate Supplier Invoice
+  // 2. Create Multi-Item GRN into Store & Auto-Generate Supplier Invoice
   // ------------------------------------------------------------------
   const handleCreateGrn = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedProduct || !selectedCategory) return;
+    setGrnError(null);
 
-    // Validate category-driven rules (e.g. Baby Milk requires expiry; Diapers exempt)
-    const validation = validateBatchRequirements(selectedCategory, {
-      batchNumber: grnBatchNumber,
-      expiryDate: grnExpiryDate,
-    });
-
-    if (!validation.isValid) {
-      setGrnError(validation.error || 'Validation failed for category rules.');
+    if (!storeLocation.id) {
+      setGrnError('No Store warehouse location is configured for this pharmacy.');
       return;
     }
 
-    const grnNumber = `GRN-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const batchId = `b-${Date.now()}`;
-    const totalCost = Number(grnQty) * Number(grnUnitCost);
-    const invoiceNum = grnInvoiceNumber || `INV-${Date.now().toString().slice(-6)}`;
-    const nowIso = new Date().toISOString();
+    if (grnItems.length === 0) {
+      setGrnError('Please add at least one medicine line item to the GRN.');
+      return;
+    }
 
-    // 1. Create Batch record
-    const newBatch: Batch = {
-      id: batchId,
-      tenantId: currentTenantId,
-      productId: selectedProduct.id,
-      supplierId: grnSupplierId,
-      batchNumber: grnBatchNumber || 'NO-BATCH',
-      manufactureDate: grnMfgDate || undefined,
-      expiryDate: grnExpiryDate || '2099-12-31',
-      costPrice: Number(grnUnitCost),
-      sellingPrice: Number(grnUnitSellingPrice),
-      grnReference: grnNumber,
-    };
-    setBatches((prev) => [newBatch, ...prev]);
+    const resolvedLines: Array<{
+      line: GrnDraftItem;
+      product: Product;
+      category: Category;
+    }> = [];
 
-    // 2. Increment Store Stock Balance (Purchases receive strictly into store!)
-    setStockBalances((prev) => {
-      const existing = prev.find(
-        (b) => b.locationId === storeLocation.id && b.productId === selectedProduct.id && b.batchId === batchId
-      );
-      if (existing) {
-        return prev.map((b) =>
-          b.id === existing.id ? { ...b, quantity: b.quantity + Number(grnQty), updatedAt: nowIso } : b
-        );
+    for (let i = 0; i < grnItems.length; i++) {
+      const line = grnItems[i];
+      const product = products.find((p) => p.id === line.productId);
+      const category = product ? categories.find((c) => c.id === product.categoryId) : undefined;
+      if (!product || !category) {
+        setGrnError(`Line #${i + 1}: Please select a valid medicine or product.`);
+        return;
       }
-      return [
-        {
-          id: `sb-${Date.now()}`,
-          tenantId: currentTenantId,
-          locationId: storeLocation.id,
-          productId: selectedProduct.id,
-          batchId: batchId,
-          quantity: Number(grnQty),
-          reserved: 0,
-          updatedAt: nowIso,
-        },
-        ...prev,
-      ];
+      if (!line.quantityReceived || Number(line.quantityReceived) <= 0) {
+        setGrnError(`Line #${i + 1} (${product.brandName}): Received quantity must be greater than zero.`);
+        return;
+      }
+      const validation = validateBatchRequirements(category, {
+        batchNumber: line.batchNumber,
+        expiryDate: line.expiryDate,
+      });
+      if (!validation.isValid) {
+        setGrnError(`Line #${i + 1} (${product.brandName}): ${validation.error || 'Validation failed for category rules.'}`);
+        return;
+      }
+      resolvedLines.push({ line, product, category });
+    }
+
+    const grnNumber = `GRN-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const invoiceNum = grnInvoiceNumber.trim() || `INV-${Date.now().toString().slice(-6)}`;
+    const nowIso = new Date().toISOString();
+    const stamp = Date.now();
+
+    // 1 & 2. Batch-upsert all line items together into Store inventory:
+    // Same Generic + Brand + Batch Number -> increment Store qty; different Batch Number -> create new Batch
+    const upsertResult = applyStoreMedicineBatchUpsert({
+      tenantId: currentTenantId,
+      targetStoreLocationId: storeLocation.id,
+      targetStoreLocationName: storeLocation.name,
+      referenceNumber: grnNumber,
+      supplierId: grnSupplierId,
+      notes: grnNotes,
+      performedByUserId: currentUser?.id,
+      performedByUserName: currentUser?.fullName || 'Inventory Manager',
+      performedByRole: currentRole,
+      items: resolvedLines.map(({ line, product }) => {
+        const generic = generics.find((g) => g.id === product.genericId);
+        return {
+          genericName: generic?.name || product.brandName,
+          brandName: product.brandName,
+          strength: product.strength,
+          dosageForm: product.dosageForm,
+          categoryId: product.categoryId,
+          productType: product.productType,
+          baseUnit: product.baseUnit,
+          batchNumber: line.batchNumber.trim() || 'NO-BATCH',
+          manufactureDate: line.manufactureDate || undefined,
+          expiryDate: line.expiryDate || '2099-12-31',
+          quantity: Number(line.quantityReceived),
+          costPrice: Number(line.unitCost),
+          sellingPrice: Number(line.unitSellingPrice),
+          supplierId: grnSupplierId,
+        };
+      }),
+      generics,
+      products,
+      batches,
+      stockBalances,
+      categories,
     });
 
-    // 3. Create GRN document
+    if (setGenerics) setGenerics(upsertResult.generics);
+    if (setProducts) setProducts(upsertResult.products);
+    setBatches(upsertResult.batches);
+    setStockBalances(upsertResult.stockBalances);
+
+    const totalCost = upsertResult.totalCost;
+    const totalUnits = resolvedLines.reduce((sum, r) => sum + Number(r.line.quantityReceived), 0);
+
+    // 3. Create single GRN document containing all invoice line items
+    const grnDocItems: GRNItem[] = resolvedLines.map(({ line, product }, idx) => {
+      const outcome = upsertResult.outcomes[idx];
+      return {
+        id: `grni-${stamp}-${idx}`,
+        productId: outcome?.productId || product.id,
+        batchNumber: outcome?.batchNumber || line.batchNumber.trim() || 'NO-BATCH',
+        manufactureDate: line.manufactureDate,
+        expiryDate: line.expiryDate,
+        quantityReceived: Number(line.quantityReceived),
+        unitCost: Number(line.unitCost),
+        unitSellingPrice: Number(line.unitSellingPrice),
+      };
+    });
+
     const newGrn: GRN = {
-      id: `grn-${Date.now()}`,
+      id: `grn-${stamp}`,
       tenantId: currentTenantId,
       grnNumber,
       poId: linkedPoId || undefined,
@@ -205,31 +363,25 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
       receivedDate: nowIso,
       totalCost,
       notes: grnNotes,
-      items: [
-        {
-          id: `grni-${Date.now()}`,
-          productId: selectedProduct.id,
-          batchNumber: grnBatchNumber,
-          manufactureDate: grnMfgDate,
-          expiryDate: grnExpiryDate,
-          quantityReceived: Number(grnQty),
-          unitCost: Number(grnUnitCost),
-          unitSellingPrice: Number(grnUnitSellingPrice),
-        },
-      ],
+      items: grnDocItems,
     };
     setGrns((prev) => [newGrn, ...prev]);
 
-    // 4. Update Linked PO if applicable
+    // 4. Update Linked PO across all received items
     if (linkedPoId) {
+      const receivedByProduct = new Map<string, number>();
+      grnDocItems.forEach((it) => {
+        receivedByProduct.set(it.productId, (receivedByProduct.get(it.productId) || 0) + it.quantityReceived);
+      });
       setPurchaseOrders((prev) =>
         prev.map((po) => {
           if (po.id !== linkedPoId) return po;
-          const updatedItems = po.items.map((it) =>
-            it.productId === selectedProduct.id
-              ? { ...it, quantityReceived: it.quantityReceived + Number(grnQty) }
-              : it
-          );
+          const updatedItems = po.items.map((it) => {
+            const added = receivedByProduct.get(it.productId) || 0;
+            return added > 0
+              ? { ...it, quantityReceived: it.quantityReceived + added }
+              : it;
+          });
           const allReceived = updatedItems.every((it) => it.quantityReceived >= it.quantityRequested);
           return {
             ...po,
@@ -240,32 +392,17 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
       );
     }
 
-    // 5. Create StockMovement entry in ledger
-    if (setStockMovements) {
-      const newMovement: StockMovement = {
-        id: `sm-${Date.now()}`,
-        tenantId: currentTenantId,
-        movementType: 'GRN_INTAKE',
-        referenceNumber: grnNumber,
-        destinationLocationId: storeLocation.id,
-        productId: selectedProduct.id,
-        batchId: batchId,
-        quantity: Number(grnQty),
-        unitCost: Number(grnUnitCost),
-        unitPrice: Number(grnUnitSellingPrice),
-        notes: `Inbound GRN receipt from supplier into ${storeLocation.name}`,
-        performedByUserId: 'u-2',
-        createdAt: nowIso,
-      };
-      setStockMovements((prev) => [newMovement, ...prev]);
+    // 5. Append StockMovement entries from upsert ledger
+    if (setStockMovements && upsertResult.newMovements.length > 0) {
+      setStockMovements((prev) => [...upsertResult.newMovements, ...prev]);
     }
 
-    // 6. Automatically generate Supplier Invoice in Payables ledger
+    // 6. Automatically generate ONE consolidated Supplier Invoice in Payables ledger
     if (setSupplierInvoices) {
       const dueDate = new Date();
       dueDate.setDate(dueDate.getDate() + 30); // Net 30 days default
       const newSupplierInvoice: SupplierInvoice = {
-        id: `sinv-${Date.now()}`,
+        id: `sinv-${stamp}`,
         tenantId: currentTenantId,
         invoiceNumber: invoiceNum,
         supplierId: grnSupplierId,
@@ -278,7 +415,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
         status: 'UNPAID',
         paymentTerms: 'Net 30 Days',
         payments: [],
-        notes: `Auto-generated from ${grnNumber}. Total units: ${grnQty} ${selectedProduct.baseUnit}s.`,
+        notes: `Auto-generated from ${grnNumber} (${grnDocItems.length} medicine line${grnDocItems.length > 1 ? 's' : ''}, ${totalUnits.toLocaleString()} total units).`,
       };
       setSupplierInvoices((prev) => [newSupplierInvoice, ...prev]);
     }
@@ -289,39 +426,61 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
     );
 
     if (onAddAuditLog) {
-      const supp = suppliers.find((s) => s.id === grnSupplierId);
+      const supp = effectiveSuppliers.find((s) => s.id === grnSupplierId);
+      const anyUpdatedBatch = upsertResult.outcomes.some((o) => o.action === 'UPDATED_EXISTING_BATCH');
+      const summaryLine = upsertResult.outcomes
+        .map((o) => `${o.productName} [${o.batchNumber}] (+${o.quantityAdded})`)
+        .join(', ');
+
       onAddAuditLog(
         createAuditLog({
           tenantId: currentTenantId,
-          userName: 'Rahel Tadesse',
-          userRole: 'Inventory Manager',
-          action: 'GRN_RECEIPT',
+          userName: currentUser?.fullName || 'Inventory Manager',
+          userRole: currentRole.replace('_', ' '),
+          action: anyUpdatedBatch && upsertResult.outcomes.length === 1 ? 'GRN_BATCH_QTY_UPDATED' : 'GRN_RECEIPT',
           entity: 'GRN',
           entityId: grnNumber,
-          entityName: `Inbound GRN: ${selectedProduct.brandName} [Batch: ${grnBatchNumber || 'NO-BATCH'}] (${grnQty} units)`,
-          batchNumber: grnBatchNumber,
+          entityName: `Inbound GRN (${grnDocItems.length} item${grnDocItems.length > 1 ? 's' : ''}): ${summaryLine}`,
+          batchNumber: upsertResult.outcomes.map((o) => o.batchNumber).join(', '),
           category: 'STOCK_ENGINE',
           severity: 'INFO',
           locationId: storeLocation.id,
           locationName: storeLocation.name,
           efdaComplianceCode: 'EFDA-IMPORT-TRACE-11',
-          reason: `Inbound shipment received from ${supp?.name || 'Supplier'}. Invoice: ${invoiceNum}. Total value: ${totalCost.toLocaleString()} ETB. Verified COA and physical seals into Store Warehouse.`,
+          reason: `Inbound shipment of ${grnDocItems.length} line item(s) (${totalUnits.toLocaleString()} total units) received from ${supp?.name || 'Supplier'} on Invoice ${invoiceNum}. Total value: ${totalCost.toLocaleString()} ETB into ${storeLocation.name}.`,
           newValues: {
             grnNumber,
+            invoiceNumber: invoiceNum,
             supplier: supp?.name,
-            productId: selectedProduct.id,
-            quantity: Number(grnQty),
-            unitCost: Number(grnUnitCost),
-            expiryDate: grnExpiryDate,
+            lineCount: grnDocItems.length,
+            totalUnits,
+            totalCost,
+            items: upsertResult.outcomes.map((o) => ({
+              product: o.productName,
+              batchNumber: o.batchNumber,
+              quantityAdded: o.quantityAdded,
+              resultingStoreQty: o.newBalanceQuantity,
+              action: o.action,
+            })),
             linkedPoId: linkedPoId || 'Direct GRN',
           },
         })
       );
     }
 
+    const updatedCount = upsertResult.outcomes.filter((o) => o.action === 'UPDATED_EXISTING_BATCH').length;
+    const newCount = upsertResult.outcomes.length - updatedCount;
+    setPurchasingNotice(
+      upsertResult.outcomes.length === 1
+        ? upsertResult.outcomes[0].action === 'UPDATED_EXISTING_BATCH'
+          ? `${grnNumber}: Matched existing batch ${upsertResult.outcomes[0].batchNumber} for ${upsertResult.outcomes[0].productName} — Store quantity incremented to ${upsertResult.outcomes[0].newBalanceQuantity}.`
+          : `${grnNumber}: Registered new batch ${upsertResult.outcomes[0].batchNumber} (+${upsertResult.outcomes[0].quantityAdded}) into ${storeLocation.name}.`
+        : `${grnNumber} (Invoice ${invoiceNum}): Submitted ${upsertResult.outcomes.length} medicine items (${totalUnits.toLocaleString()} units, ${totalCost.toLocaleString()} ETB) into ${storeLocation.name}${updatedCount > 0 ? ` — ${updatedCount} existing batch incremented, ${newCount} new batch registered` : ''}.`
+    );
+
     setShowGrnModal(false);
     setLinkedPoId(null);
-    setGrnBatchNumber('');
+    setGrnItems([createDefaultGrnLine()]);
     setGrnInvoiceNumber('');
     setGrnError(null);
   };
@@ -407,12 +566,12 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
     );
 
     if (onAddAuditLog) {
-      const supp = suppliers.find((s) => s.id === selectedInvoiceForPayment.supplierId);
+      const supp = effectiveSuppliers.find((s) => s.id === selectedInvoiceForPayment.supplierId);
       onAddAuditLog(
         createAuditLog({
           tenantId: currentTenantId,
-          userName: 'Abinet Tesfaye',
-          userRole: 'Pharmacy Admin',
+          userName: currentUser?.fullName || 'Pharmacy Admin',
+          userRole: currentRole.replace('_', ' '),
           action: 'SUPPLIER_PAYMENT_RECORDED',
           entity: 'SupplierInvoice',
           entityId: selectedInvoiceForPayment.invoiceNumber,
@@ -439,17 +598,17 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
     setPaymentNotes('');
   };
 
-  // Calculations
-  const totalPayables = suppliers.reduce((acc, s) => acc + s.balanceDue, 0);
-  const unpaidInvoicesCount = supplierInvoices.filter((i) => i.status === 'UNPAID').length;
-  const partiallyPaidCount = supplierInvoices.filter((i) => i.status === 'PARTIALLY_PAID').length;
-  const fullyPaidCount = supplierInvoices.filter((i) => i.status === 'PAID').length;
+  // Calculations (Tenant-scoped)
+  const totalPayables = effectiveSuppliers.reduce((acc, s) => acc + s.balanceDue, 0);
+  const unpaidInvoicesCount = tenantInvoices.filter((i) => i.status === 'UNPAID').length;
+  const partiallyPaidCount = tenantInvoices.filter((i) => i.status === 'PARTIALLY_PAID').length;
+  const fullyPaidCount = tenantInvoices.filter((i) => i.status === 'PAID').length;
 
-  const filteredInvoices = supplierInvoices.filter((inv) => {
+  const filteredInvoices = tenantInvoices.filter((inv) => {
     if (payablesStatusFilter !== 'ALL' && inv.status !== payablesStatusFilter) return false;
     if (payablesSearchQuery.trim()) {
       const q = payablesSearchQuery.toLowerCase();
-      const supp = suppliers.find((s) => s.id === inv.supplierId);
+      const supp = effectiveSuppliers.find((s) => s.id === inv.supplierId);
       return (
         inv.invoiceNumber.toLowerCase().includes(q) ||
         (supp && supp.name.toLowerCase().includes(q))
@@ -458,115 +617,147 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
     return true;
   });
 
+  const grnTotalIntakeValue = grnItems.reduce(
+    (sum, item) => sum + (Number(item.quantityReceived) || 0) * (Number(item.unitCost) || 0),
+    0
+  );
+  const grnTotalUnits = grnItems.reduce(
+    (sum, item) => sum + (Number(item.quantityReceived) || 0),
+    0
+  );
+
   return (
     <div className="space-y-6">
-      {/* Top Banner / Metrics */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white p-6 rounded-2xl shadow-sm border border-slate-700">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <Truck className="w-5 h-5 text-emerald-400" />
-              <h2 className="text-lg font-bold">Phase 2: Purchasing & Payables Management</h2>
-            </div>
-            <p className="text-xs text-slate-300 mt-1 max-w-2xl">
-              Complete procurement workflow: <strong>Purchase Orders (PO)</strong> &rarr; <strong>Goods Received Notes (GRN) into Store</strong> &rarr; <strong>Supplier Invoicing & Payables Settlement</strong> with Telebirr and CBE payment tracking.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setShowPoModal(true)}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold rounded-xl border border-slate-600 transition-colors cursor-pointer"
-            >
-              <FileText className="w-4 h-4 text-emerald-300" />
-              <span>Create Purchase Order (PO)</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setLinkedPoId(null);
-                setShowGrnModal(true);
-              }}
-              className="flex items-center gap-1.5 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold rounded-xl transition-colors shadow-xs cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Receive New GRN into Store</span>
-            </button>
-          </div>
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
+            {language === 'am' ? 'ግዢ እና አቅራቢዎች' : 'Purchasing & Payables'}
+          </h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Purchase orders, multi-item Goods Received Notes (GRN), OCR receipt intake, and supplier invoices.
+          </p>
         </div>
 
-        {/* Quick Stats Grid */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-6 pt-6 border-t border-slate-700/80 text-xs">
-          <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700">
-            <span className="text-slate-400 block text-[11px]">Total GRN Receipts</span>
-            <span className="text-lg font-bold text-white mt-0.5 block">{grns.length} Documents</span>
-            <span className="text-[10px] text-emerald-400">Strictly stored in Warehouse</span>
-          </div>
-          <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700">
-            <span className="text-slate-400 block text-[11px]">Purchase Orders (PO)</span>
-            <span className="text-lg font-bold text-emerald-400 mt-0.5 block">{purchaseOrders.length} Orders</span>
-            <span className="text-[10px] text-slate-300">1-Click intake enabled</span>
-          </div>
-          <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700">
-            <span className="text-slate-400 block text-[11px]">Inbound Intake Point</span>
-            <span className="text-sm font-bold text-amber-300 mt-1 block truncate">
-              {storeLocation.name} ({storeLocation.code})
-            </span>
-            <span className="text-[10px] text-slate-400">Central Quarantine Store</span>
-          </div>
-          <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700">
-            <span className="text-slate-400 block text-[11px]">Outstanding Payables Due</span>
-            <span className="text-lg font-bold text-rose-300 mt-0.5 block">
-              {sanitizePriceForRole(totalPayables, currentRole)}
-            </span>
-            <span className="text-[10px] text-slate-300">{unpaidInvoicesCount} Unpaid Invoices</span>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowPoModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
+          >
+            <FileText className="w-4 h-4 text-slate-500" />
+            <span>Create PO</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowOcrModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
+          >
+            <ScanLine className="w-4 h-4 text-emerald-700" />
+            <span>Scan Receipt (OCR)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenNewGrnModal}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Receive GRN</span>
+          </button>
         </div>
       </div>
 
+      {/* Summary KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <p className="text-xs font-medium text-slate-500">GRN Receipts</p>
+          <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">
+            {tenantGrns.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">Received into store</p>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <p className="text-xs font-medium text-slate-500">Purchase Orders</p>
+          <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">
+            {tenantPos.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">Active &amp; completed</p>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <p className="text-xs font-medium text-slate-500">Receiving Warehouse</p>
+          <p className="mt-2 text-base font-bold text-slate-900 truncate">{storeLocation.name}</p>
+          <p className="mt-1 text-xs text-slate-400 font-mono">{storeLocation.code}</p>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <p className="text-xs font-medium text-slate-500">Outstanding Payables</p>
+          <p className="mt-2 font-display text-2xl font-bold text-rose-700 tabular-nums">
+            {sanitizePriceForRole(totalPayables, currentRole)}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">{unpaidInvoicesCount} unpaid invoices</p>
+        </div>
+      </div>
+
+      {purchasingNotice && (
+        <div className="bg-emerald-50 border border-emerald-300 text-emerald-900 px-4 py-3 rounded-xl flex items-center justify-between gap-3 text-xs font-semibold">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{purchasingNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPurchasingNotice(null)}
+            className="text-emerald-700 hover:text-emerald-950 font-bold cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Navigation Tabs */}
-      <div className="flex items-center gap-1 bg-white p-1.5 rounded-xl border border-slate-200 text-xs shadow-2xs">
+      <div className="flex flex-wrap items-center gap-1 bg-white p-1.5 rounded-xl border border-slate-200 text-xs shadow-2xs">
         <button
           onClick={() => setActiveTab('GRN')}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-lg font-bold transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg font-bold transition-all cursor-pointer ${
             activeTab === 'GRN'
               ? 'bg-emerald-600 text-white shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           <Warehouse className="w-3.5 h-3.5" />
-          <span>Goods Received Notes ({grns.length})</span>
+          <span>Goods Received Notes ({tenantGrns.length})</span>
         </button>
         <button
           onClick={() => setActiveTab('PO')}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-lg font-bold transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg font-bold transition-all cursor-pointer ${
             activeTab === 'PO'
               ? 'bg-emerald-600 text-white shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           <FileText className="w-3.5 h-3.5" />
-          <span>Purchase Orders ({purchaseOrders.length})</span>
+          <span>Purchase Orders ({tenantPos.length})</span>
         </button>
         <button
           onClick={() => setActiveTab('PAYABLES')}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-lg font-bold transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg font-bold transition-all cursor-pointer ${
             activeTab === 'PAYABLES'
               ? 'bg-emerald-600 text-white shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           <DollarSign className="w-3.5 h-3.5" />
-          <span>Supplier Invoices & Payables ({supplierInvoices.length})</span>
+          <span>Supplier Invoices & Payables ({tenantInvoices.length})</span>
         </button>
       </div>
 
       {/* GRN Tab Content */}
       {activeTab === 'GRN' && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-          <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+          <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
-              <Warehouse className="w-4 h-4 text-emerald-600" />
+              <Warehouse className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>Inbound Goods Received Notes (Central Store Intake)</span>
             </h3>
             <span className="text-xs text-slate-500 font-medium">
@@ -574,7 +765,8 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
             </span>
           </div>
 
-          <table className="w-full text-left text-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[11px] font-semibold">
               <tr>
                 <th className="px-4 py-3">GRN Number</th>
@@ -587,8 +779,8 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {grns.map((grn) => {
-                const sup = suppliers.find((s) => s.id === grn.supplierId);
+              {tenantGrns.map((grn) => {
+                const sup = effectiveSuppliers.find((s) => s.id === grn.supplierId);
                 const loc = locations.find((l) => l.id === grn.destinationLocationId);
                 return (
                   <tr key={grn.id} className="hover:bg-slate-50/80 transition-colors">
@@ -596,7 +788,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
                       <div>{grn.grnNumber}</div>
                       {grn.poId && (
                         <div className="text-[10px] text-emerald-700 font-normal">
-                          From PO Ref: {purchaseOrders.find((p) => p.id === grn.poId)?.poNumber || grn.poId}
+                          From PO Ref: {tenantPos.find((p) => p.id === grn.poId)?.poNumber || grn.poId}
                         </div>
                       )}
                     </td>
@@ -639,15 +831,16 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
               })}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
       {/* PO Tab Content with 1-Click PO -> GRN intake */}
       {activeTab === 'PO' && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-          <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+          <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
-              <FileText className="w-4 h-4 text-emerald-600" />
+              <FileText className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>Purchase Orders (PO) & Receiving Action</span>
             </h3>
             <span className="text-xs text-slate-500 font-medium">
@@ -655,7 +848,8 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
             </span>
           </div>
 
-          <table className="w-full text-left text-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[11px] font-semibold">
               <tr>
                 <th className="px-4 py-3">PO Number</th>
@@ -669,8 +863,8 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {purchaseOrders.map((po) => {
-                const sup = suppliers.find((s) => s.id === po.supplierId);
+              {tenantPos.map((po) => {
+                const sup = effectiveSuppliers.find((s) => s.id === po.supplierId);
                 const isCompleted = po.status === 'COMPLETED';
                 return (
                   <tr key={po.id} className="hover:bg-slate-50/80 transition-colors">
@@ -727,6 +921,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
               })}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
@@ -734,7 +929,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
       {activeTab === 'PAYABLES' && (
         <div className="space-y-4">
           {/* Payables Summary Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
               <span className="text-slate-500 font-medium block">Total Outstanding Balance</span>
               <span className="text-xl font-extrabold text-rose-700 mt-1 block">
@@ -770,7 +965,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
 
           {/* Filters Bar */}
           <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="relative flex-1 min-w-[220px]">
+            <div className="relative w-full sm:flex-1 min-w-0">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -781,12 +976,12 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
+            <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg max-w-full">
               <button
                 onClick={() => setPayablesStatusFilter('ALL')}
                 className={`px-3 py-1 rounded-md font-semibold ${payablesStatusFilter === 'ALL' ? 'bg-white shadow-xs text-slate-900 font-bold' : 'text-slate-600'}`}
               >
-                All Invoices ({supplierInvoices.length})
+                All Invoices ({tenantInvoices.length})
               </button>
               <button
                 onClick={() => setPayablesStatusFilter('UNPAID')}
@@ -811,7 +1006,8 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
 
           {/* Supplier Invoices Table */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-            <table className="w-full text-left text-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[11px] font-semibold">
                 <tr>
                   <th className="px-4 py-3">Invoice #</th>
@@ -932,29 +1128,30 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
                 })}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
 
       {/* MODAL: Record Supplier Payment */}
       {showPaymentModal && selectedInvoiceForPayment && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg flex flex-col overflow-hidden border border-slate-200">
-            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <CreditCard className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-bold text-sm">Record Supplier Payment Settlement</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-2.5 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="bg-slate-900 text-white px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <CreditCard className="w-5 h-5 text-emerald-400 shrink-0" />
+                <h3 className="font-bold text-sm truncate">Record Supplier Payment Settlement</h3>
               </div>
-              <button onClick={() => setShowPaymentModal(false)} className="text-slate-400 hover:text-white cursor-pointer">✕</button>
+              <button onClick={() => setShowPaymentModal(false)} className="text-slate-400 hover:text-white cursor-pointer p-1 shrink-0">✕</button>
             </div>
 
-            <form onSubmit={handleRecordPayment} className="p-6 space-y-4 text-xs">
-              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex items-center justify-between">
+            <form onSubmit={handleRecordPayment} className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto flex-1">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="text-slate-500 block text-[11px]">Invoice Reference:</span>
                   <span className="font-mono font-bold text-slate-900 text-sm">{selectedInvoiceForPayment.invoiceNumber}</span>
                 </div>
-                <div className="text-right">
+                <div className="text-left sm:text-right">
                   <span className="text-slate-500 block text-[11px]">Remaining Due:</span>
                   <span className="font-bold text-rose-700 text-sm">
                     {(selectedInvoiceForPayment.totalAmount - selectedInvoiceForPayment.paidAmount).toLocaleString()} ETB
@@ -978,7 +1175,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
 
               <div>
                 <label className="font-semibold text-slate-700 mb-1 block">Payment Channel / Method *</label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('CBE_BIRR')}
@@ -1058,17 +1255,17 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setShowPaymentModal(false)}
-                  className="px-4 py-2 text-slate-600 hover:text-slate-800 cursor-pointer font-semibold"
+                  className="w-full sm:w-auto px-4 py-2 text-slate-600 hover:text-slate-800 cursor-pointer font-semibold rounded-lg hover:bg-slate-100"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
+                  className="w-full sm:w-auto px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Confirm Payment of {paymentAmount.toLocaleString()} ETB</span>
@@ -1079,19 +1276,30 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
         </div>
       )}
 
-      {/* Modal: New GRN Receipt into Store */}
+      {/* Modal: New Multi-Item GRN Receipt into Store */}
       {showGrnModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
-            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Warehouse className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-bold text-sm">Goods Received Note (GRN) Intake into Store</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-2.5 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="bg-slate-900 text-white px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Warehouse className="w-5 h-5 text-emerald-400 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="font-bold text-sm truncate">Goods Received Note (GRN) — Multi-Item Store Intake</h3>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    Add multiple medicines and batches under one supplier invoice and submit all at once
+                  </p>
+                </div>
               </div>
-              <button onClick={() => setShowGrnModal(false)} className="text-slate-400 hover:text-white cursor-pointer">✕</button>
+              <button
+                type="button"
+                onClick={() => setShowGrnModal(false)}
+                className="text-slate-400 hover:text-white cursor-pointer p-1 shrink-0"
+              >
+                ✕
+              </button>
             </div>
 
-            <form onSubmit={handleCreateGrn} className="p-6 overflow-y-auto space-y-4 text-xs">
+            <form onSubmit={handleCreateGrn} className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4 text-xs">
               {grnError && (
                 <div className="bg-rose-50 border border-rose-300 text-rose-800 p-3 rounded-xl flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
@@ -1100,7 +1308,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
               )}
 
               {/* Inbound target notice */}
-              <div className="bg-amber-50 border border-amber-200 text-amber-900 p-3 rounded-xl flex items-center justify-between">
+              <div className="bg-amber-50 border border-amber-200 text-amber-900 p-3 rounded-xl flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="font-medium">Intake Destination:</span>
                   <span className="font-bold text-amber-950 flex items-center gap-1 mt-0.5">
@@ -1115,6 +1323,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
                 )}
               </div>
 
+              {/* Invoice Header Fields */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                   <label className="font-semibold text-slate-700 mb-1 block">Supplier *</label>
@@ -1123,7 +1332,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
                     onChange={(e) => setGrnSupplierId(e.target.value)}
                     className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
                   >
-                    {suppliers.map((s) => (
+                    {effectiveSuppliers.map((s) => (
                       <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
                   </select>
@@ -1136,103 +1345,223 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
                     placeholder="e.g. INV-EPSS-88912"
                     value={grnInvoiceNumber}
                     onChange={(e) => setGrnInvoiceNumber(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono font-semibold"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="font-semibold text-slate-700 mb-1 block">Product / Pharmaceutical *</label>
-                <select
-                  value={grnProductId}
-                  onChange={(e) => {
-                    setGrnProductId(e.target.value);
-                    const prod = products.find((p) => p.id === e.target.value);
-                    if (prod?.standardSellingPrice) {
-                      setGrnUnitSellingPrice(prod.standardSellingPrice);
-                    }
-                  }}
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900"
+              {/* Multi-Item Medicine Lines Section */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div>
+                    <h4 className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
+                      <Layers className="w-4 h-4 text-emerald-600" />
+                      <span>Invoice Medicine Lines ({grnItems.length})</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Each line posts to Store under Generic → Brand → Batch and combines onto one Supplier Invoice.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddGrnLine}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-xs cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Add Another Medicine</span>
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  {grnItems.map((line, idx) => {
+                    const lineProduct = products.find((p) => p.id === line.productId);
+                    const lineCategory = lineProduct
+                      ? categories.find((c) => c.id === lineProduct.categoryId)
+                      : undefined;
+                    const normBatch = line.batchNumber.trim().replace(/\s+/g, '').toUpperCase();
+                    const matchedBatch =
+                      lineProduct && normBatch
+                        ? batches.find(
+                            (b) =>
+                              b.tenantId === currentTenantId &&
+                              b.productId === lineProduct.id &&
+                              b.batchNumber.trim().replace(/\s+/g, '').toUpperCase() === normBatch
+                          )
+                        : undefined;
+                    const matchedStoreQty = matchedBatch
+                      ? stockBalances.find(
+                          (sb) =>
+                            sb.locationId === storeLocation.id &&
+                            sb.productId === lineProduct?.id &&
+                            sb.batchId === matchedBatch.id
+                        )?.quantity || 0
+                      : 0;
+                    const lineTotal = (Number(line.quantityReceived) || 0) * (Number(line.unitCost) || 0);
+
+                    return (
+                      <div
+                        key={line.id}
+                        className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/80 space-y-3 relative"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white font-bold text-[10px]">
+                              Item #{idx + 1}
+                            </span>
+                            {lineProduct && (
+                              <span className="font-semibold text-slate-700 text-[11px]">
+                                {lineProduct.brandName}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="text-[11px] font-bold text-slate-700">
+                              Line Subtotal: <span className="text-emerald-700">{lineTotal.toFixed(2)} ETB</span>
+                            </span>
+                            {grnItems.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveGrnLine(line.id)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-rose-600 hover:bg-rose-50 font-semibold text-[11px] cursor-pointer"
+                                title="Remove this medicine line"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Remove</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="font-semibold text-slate-700 mb-1 block">
+                            Product / Pharmaceutical (Generic &rarr; Brand) *
+                          </label>
+                          <select
+                            value={line.productId}
+                            onChange={(e) => handleUpdateGrnLine(line.id, { productId: e.target.value })}
+                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900"
+                          >
+                            {tenantProducts.map((p) => {
+                              const g = generics.find((gen) => gen.id === p.genericId);
+                              return (
+                                <option key={p.id} value={p.id}>
+                                  {g ? `${g.name} → ` : ''}{p.brandName} ({p.dosageForm || 'Item'}) — {p.baseUnit}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+
+                        {lineProduct && normBatch && (
+                          <div
+                            className={`px-2.5 py-2 rounded-lg border flex items-center gap-1.5 text-[11px] font-semibold ${
+                              matchedBatch
+                                ? 'bg-sky-50 border-sky-200 text-sky-900'
+                                : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            }`}
+                          >
+                            <Layers className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {matchedBatch
+                                ? `Same batch (${matchedBatch.batchNumber}) matched — Store qty updates from ${matchedStoreQty} to ${matchedStoreQty + (Number(line.quantityReceived) || 0)}.`
+                                : `New Batch (${line.batchNumber.trim()}) — will register a distinct batch under ${lineProduct.brandName}.`}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <div>
+                            <label className="font-semibold text-slate-700 mb-1 block">Batch Number *</label>
+                            <input
+                              type="text"
+                              required
+                              placeholder="e.g. EPSS-2024-LOT9"
+                              value={line.batchNumber}
+                              onChange={(e) => handleUpdateGrnLine(line.id, { batchNumber: e.target.value })}
+                              className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-mono font-bold"
+                            />
+                          </div>
+                          <div>
+                            <label className="font-semibold text-slate-700 mb-1 block">Manufacture Date</label>
+                            <input
+                              type="date"
+                              value={line.manufactureDate}
+                              onChange={(e) => handleUpdateGrnLine(line.id, { manufactureDate: e.target.value })}
+                              className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="font-semibold text-slate-700 mb-1 block">
+                              Expiry Date {lineCategory?.trackExpiry ? '*' : '(Optional)'}
+                            </label>
+                            <input
+                              type="date"
+                              required={lineCategory?.trackExpiry}
+                              value={line.expiryDate}
+                              onChange={(e) => handleUpdateGrnLine(line.id, { expiryDate: e.target.value })}
+                              className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-900"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <div>
+                            <label className="font-semibold text-slate-700 mb-1 block">
+                              Received Qty ({lineProduct?.baseUnit || 'Unit'}s) *
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              required
+                              value={line.quantityReceived}
+                              onChange={(e) =>
+                                handleUpdateGrnLine(line.id, { quantityReceived: parseInt(e.target.value, 10) || 0 })
+                              }
+                              className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold"
+                            />
+                          </div>
+                          <div>
+                            <label className="font-semibold text-slate-700 mb-1 block">Unit Cost Price (ETB) *</label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              required
+                              value={line.unitCost}
+                              onChange={(e) =>
+                                handleUpdateGrnLine(line.id, { unitCost: parseFloat(e.target.value) || 0 })
+                              }
+                              className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="font-semibold text-slate-700 mb-1 block">Unit Selling Price (ETB) *</label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              required
+                              value={line.unitSellingPrice}
+                              onChange={(e) =>
+                                handleUpdateGrnLine(line.id, { unitSellingPrice: parseFloat(e.target.value) || 0 })
+                              }
+                              className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-emerald-800"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleAddGrnLine}
+                  className="w-full py-2 rounded-xl border border-dashed border-emerald-400 text-emerald-700 hover:bg-emerald-50 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.brandName} ({p.dosageForm || 'Item'}) — {p.baseUnit}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div>
-                  <label className="font-semibold text-slate-700 mb-1 block">Batch Number *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. EPSS-2024-LOT9"
-                    value={grnBatchNumber}
-                    onChange={(e) => setGrnBatchNumber(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 mb-1 block">Manufacture Date</label>
-                  <input
-                    type="date"
-                    value={grnMfgDate}
-                    onChange={(e) => setGrnMfgDate(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 mb-1 block">
-                    Expiry Date {selectedCategory?.trackExpiry ? '*' : '(Optional)'}
-                  </label>
-                  <input
-                    type="date"
-                    required={selectedCategory?.trackExpiry}
-                    value={grnExpiryDate}
-                    onChange={(e) => setGrnExpiryDate(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-bold text-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div>
-                  <label className="font-semibold text-slate-700 mb-1 block">
-                    Received Qty ({selectedProduct?.baseUnit}s) *
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    value={grnQty}
-                    onChange={(e) => setGrnQty(parseInt(e.target.value) || 0)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 mb-1 block">Unit Cost Price (ETB) *</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    value={grnUnitCost}
-                    onChange={(e) => setGrnUnitCost(parseFloat(e.target.value) || 0)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 mb-1 block">Unit Selling Price (ETB) *</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    value={grnUnitSellingPrice}
-                    onChange={(e) => setGrnUnitSellingPrice(parseFloat(e.target.value) || 0)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-bold text-emerald-800"
-                  />
-                </div>
+                  <Plus className="w-4 h-4" />
+                  <span>Add Another Medicine Line to This Invoice</span>
+                </button>
               </div>
 
               <div>
@@ -1245,23 +1574,31 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
                 />
               </div>
 
-              <div className="flex justify-between items-center pt-3 border-t border-slate-200">
-                <span className="font-bold text-slate-800">
-                  Total Intake Value: {(grnQty * grnUnitCost).toFixed(2)} ETB
-                </span>
-                <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 pt-3 border-t border-slate-200">
+                <div className="space-y-0.5">
+                  <div className="font-bold text-slate-900 text-sm">
+                    Total Invoice Value: {grnTotalIntakeValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {grnItems.length} Medicine Line{grnItems.length > 1 ? 's' : ''} • {grnTotalUnits.toLocaleString()} Total Units
+                  </div>
+                </div>
+                <div className="flex flex-col-reverse sm:flex-row gap-2 w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => setShowGrnModal(false)}
-                    className="px-3 py-1.5 text-slate-600 hover:text-slate-800 cursor-pointer"
+                    className="w-full sm:w-auto px-3 py-2 text-slate-600 hover:text-slate-800 cursor-pointer rounded-lg hover:bg-slate-100"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-xs cursor-pointer"
+                    className="w-full sm:w-auto px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
                   >
-                    Post GRN to Store
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      Submit {grnItems.length > 1 ? `All ${grnItems.length} Items` : 'GRN'} to Store
+                    </span>
                   </button>
                 </div>
               </div>
@@ -1272,18 +1609,18 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
 
       {/* Modal: Create Purchase Order */}
       {showPoModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl flex flex-col overflow-hidden border border-slate-200">
-            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
-              <h3 className="font-bold text-sm flex items-center gap-2">
-                <FileText className="w-4 h-4 text-emerald-400" />
-                <span>Create Purchase Order (PO)</span>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-2.5 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="bg-slate-900 text-white px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between shrink-0">
+              <h3 className="font-bold text-sm flex items-center gap-2 min-w-0">
+                <FileText className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span className="truncate">Create Purchase Order (PO)</span>
               </h3>
-              <button onClick={() => setShowPoModal(false)} className="text-slate-400 hover:text-white cursor-pointer">✕</button>
+              <button onClick={() => setShowPoModal(false)} className="text-slate-400 hover:text-white cursor-pointer p-1 shrink-0">✕</button>
             </div>
 
-            <form onSubmit={handleCreatePo} className="p-6 space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+            <form onSubmit={handleCreatePo} className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto flex-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-semibold text-slate-700 mb-1 block">Supplier *</label>
                   <select
@@ -1291,7 +1628,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
                     onChange={(e) => setPoSupplierId(e.target.value)}
                     className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
                   >
-                    {suppliers.map((s) => (
+                    {effectiveSuppliers.map((s) => (
                       <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
                   </select>
@@ -1311,12 +1648,12 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex items-center justify-between mb-1 gap-2 flex-wrap">
                   <label className="font-semibold text-slate-700">Order Line Items</label>
                   <button
                     type="button"
                     onClick={() =>
-                      setPoItems((prev) => [...prev, { productId: products[0]?.id || '', qty: 100, cost: 5.0 }])
+                      setPoItems((prev) => [...prev, { productId: tenantProducts[0]?.id || products[0]?.id || '', qty: 100, cost: 5.0 }])
                     }
                     className="text-emerald-700 hover:text-emerald-800 font-bold flex items-center gap-1 cursor-pointer"
                   >
@@ -1327,8 +1664,8 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
 
                 <div className="space-y-2 max-h-48 overflow-y-auto">
                   {poItems.map((item, idx) => (
-                    <div key={idx} className="grid grid-cols-12 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200 items-center">
-                      <div className="col-span-6">
+                    <div key={idx} className="grid grid-cols-2 sm:grid-cols-12 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200 items-center">
+                      <div className="col-span-2 sm:col-span-6">
                         <select
                           value={item.productId}
                           onChange={(e) => {
@@ -1339,14 +1676,14 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
                           }}
                           className="w-full px-2 py-1 rounded border border-slate-300 bg-white text-xs"
                         >
-                          {products.map((p) => (
+                          {tenantProducts.map((p) => (
                             <option key={p.id} value={p.id}>
                               {p.brandName} ({p.baseUnit})
                             </option>
                           ))}
                         </select>
                       </div>
-                      <div className="col-span-3">
+                      <div className="col-span-1 sm:col-span-3">
                         <input
                           type="number"
                           min="1"
@@ -1361,7 +1698,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
                           className="w-full px-2 py-1 rounded border border-slate-300 text-xs font-bold"
                         />
                       </div>
-                      <div className="col-span-3">
+                      <div className="col-span-1 sm:col-span-3">
                         <input
                           type="number"
                           step="0.01"
@@ -1391,21 +1728,21 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
                 />
               </div>
 
-              <div className="flex justify-between items-center pt-3 border-t border-slate-200">
+              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 pt-3 border-t border-slate-200">
                 <span className="font-bold text-slate-900">
                   Est. Total: {poItems.reduce((acc, it) => acc + it.qty * it.cost, 0).toLocaleString()} ETB
                 </span>
-                <div className="flex gap-2">
+                <div className="flex flex-col-reverse sm:flex-row gap-2 w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => setShowPoModal(false)}
-                    className="px-3 py-1.5 text-slate-600 hover:text-slate-800 cursor-pointer"
+                    className="w-full sm:w-auto px-3 py-2 text-slate-600 hover:text-slate-800 cursor-pointer rounded-lg hover:bg-slate-100"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-xs cursor-pointer"
+                    className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-xs cursor-pointer"
                   >
                     Generate PO
                   </button>
@@ -1414,6 +1751,32 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {showOcrModal && setGenerics && setProducts && (
+        <StoreReceiptIntakeModal
+          isOpen={showOcrModal}
+          initialTab="OCR"
+          onClose={() => setShowOcrModal(false)}
+          tenantId={currentTenantId}
+          locations={locations}
+          categories={categories}
+          setCategories={setCategories}
+          generics={generics}
+          setGenerics={setGenerics}
+          products={products}
+          setProducts={setProducts}
+          batches={batches}
+          setBatches={setBatches}
+          stockBalances={stockBalances}
+          setStockBalances={setStockBalances}
+          suppliers={effectiveSuppliers}
+          setStockMovements={setStockMovements}
+          onAddAuditLog={onAddAuditLog}
+          currentUser={currentUser}
+          currentRole={currentRole}
+          onCompleteNotice={(msg) => setPurchasingNotice(msg)}
+        />
       )}
     </div>
   );

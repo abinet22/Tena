@@ -1,8 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import {
-  LayoutDashboard, Pill, Layers, MapPin, ShieldCheck,
-  Cpu, Code2, ShoppingCart, Truck, ArrowRightLeft, Users, Building2, FileText
-} from 'lucide-react';
+import { setAuthToken, getAuthToken, clearAuthToken } from './utils/authSession';
 import {
   Tenant, Role, User, Location, Category, Generic,
   Manufacturer, Supplier, Unit, Product, Batch,
@@ -18,6 +15,7 @@ import {
   initialTransfers, initialSalesInvoices, initialCustomers, initialAuditLogs,
   initialSupplierInvoices, initialStockMovements
 } from './data/initialData';
+import { mergeEfdaCatalogDefaults } from './data/efdaCatalog';
 import { Header } from './components/Header';
 import { OverviewView } from './components/OverviewView';
 import { ProductsRegisterView } from './components/ProductsRegisterView';
@@ -36,6 +34,7 @@ import { ShopStaffManagementView } from './components/ShopStaffManagementView';
 import { DashboardSidebar, NavTabId } from './components/DashboardSidebar';
 import { AuthView, AuthMode } from './components/AuthView';
 import { LandingPageView } from './components/LandingPageView';
+import { SaasAdminLoginView } from './components/SaasAdminLoginView';
 import { ArchitectureViewer } from './components/ArchitectureViewer';
 import { SuperAdminModal } from './components/SuperAdminModal';
 import { ProductModal } from './components/ProductModal';
@@ -43,19 +42,77 @@ import { AccessDeniedView } from './components/AccessDeniedView';
 import { translations } from './utils/translations';
 import { createAuditLog } from './utils/auditLogger';
 import { runStockEngineTests } from './utils/stockEngine';
+import {
+  resolveUserRoleCode,
+  canAccessTab,
+  getRoleDefaultTab,
+  getRequiredRoleLabelForTab,
+  getAccessibleLocationsForUser,
+  resolveInitialLocationForUser,
+} from './utils/rbac';
 
 export default function App() {
-  // SaaS Public Portal View vs. Authenticated Pharmacy Operational Workspace
-  // Starts directly from the front SaaS Home Page as requested
-  const [currentView, setCurrentView] = useState<'LANDING' | 'APP'>('LANDING');
+  // SaaS Public Portal View vs. Authenticated Pharmacy Operational Workspace vs. Dedicated SaaS Admin Portal
+  const [currentView, setCurrentView] = useState<'LANDING' | 'APP' | 'SAAS_ADMIN_LOGIN'>(() => {
+    if (typeof window !== 'undefined') {
+      const path = window.location.pathname;
+      const hash = window.location.hash;
+      const search = new URLSearchParams(window.location.search);
+      if (
+        path === '/saas-admin' ||
+        path.startsWith('/saas-admin') ||
+        path === '/admin' ||
+        hash === '#saas-admin' ||
+        search.get('portal') === 'saas-admin' ||
+        search.get('admin') === 'true'
+      ) {
+        return 'SAAS_ADMIN_LOGIN';
+      }
+      const savedUser = localStorage.getItem('tenapharm_current_user');
+      if (savedUser) {
+        try {
+          const parsed = JSON.parse(savedUser);
+          if (parsed && parsed.id) return 'APP';
+        } catch {
+          // invalid saved session -> stay on LANDING
+        }
+      }
+    }
+    return 'LANDING';
+  });
+
+  // Listen to browser URL navigation (history popstate / hashchange)
+  useEffect(() => {
+    const handleUrlChange = () => {
+      const path = window.location.pathname;
+      const hash = window.location.hash;
+      const search = new URLSearchParams(window.location.search);
+      if (
+        path === '/saas-admin' ||
+        path.startsWith('/saas-admin') ||
+        path === '/admin' ||
+        hash === '#saas-admin' ||
+        search.get('portal') === 'saas-admin' ||
+        search.get('admin') === 'true'
+      ) {
+        setCurrentView('SAAS_ADMIN_LOGIN');
+      } else if (path === '/' && !hash && !search.get('portal')) {
+        // Return to landing if user navigated to root and is not in APP
+      }
+    };
+    window.addEventListener('popstate', handleUrlChange);
+    window.addEventListener('hashchange', handleUrlChange);
+    return () => {
+      window.removeEventListener('popstate', handleUrlChange);
+      window.removeEventListener('hashchange', handleUrlChange);
+    };
+  }, []);
 
   // State management with initial Ethiopian pharmaceutical seed data
   const [tenants, setTenants] = useState<Tenant[]>(() => {
     const saved = localStorage.getItem('tenapharm_tenants');
     return saved ? JSON.parse(saved) : initialTenants;
   });
-
-  const [currentTenant, setCurrentTenant] = useState<Tenant>(() => tenants[0] || initialTenants[0]);
 
   const [users, setUsers] = useState<User[]>(() => {
     const saved = localStorage.getItem('tenapharm_users');
@@ -66,12 +123,13 @@ export default function App() {
     const saved = localStorage.getItem('tenapharm_current_user');
     if (saved) {
       try {
-        return JSON.parse(saved);
-      } catch (e) {
-        // fallback
+        const parsed = JSON.parse(saved);
+        if (parsed && parsed.id) return parsed;
+      } catch {
+        localStorage.removeItem('tenapharm_current_user');
       }
     }
-    return initialUsers[0];
+    return null;
   });
 
   const [roles, setRoles] = useState<Role[]>(() => {
@@ -79,29 +137,59 @@ export default function App() {
     return saved ? JSON.parse(saved) : initialRoles;
   });
 
+  const [currentTenant, setCurrentTenant] = useState<Tenant>(() => {
+    if (currentUser && !currentUser.isPlatformAdmin) {
+      const matched = tenants.find((t) => t.id === currentUser.tenantId);
+      if (matched) return matched;
+    }
+    return tenants[0] || initialTenants[0];
+  });
+
   const [locations, setLocations] = useState<Location[]>(() => {
     const saved = localStorage.getItem('tenapharm_locations');
-    return saved ? JSON.parse(saved) : initialLocations;
+    if (!saved) return initialLocations;
+    try {
+      const parsed: Location[] = JSON.parse(saved);
+      if (!Array.isArray(parsed) || parsed.length === 0) return initialLocations;
+      const existingIds = new Set(parsed.map((l) => l.id));
+      const missingSeeded = initialLocations.filter((l) => !existingIds.has(l.id));
+      return missingSeeded.length > 0 ? [...parsed, ...missingSeeded] : parsed;
+    } catch {
+      return initialLocations;
+    }
   });
+
+  const [currentRole, setCurrentRole] = useState<RoleCode>(() =>
+    resolveUserRoleCode(currentUser, roles)
+  );
 
   const [currentLocation, setCurrentLocation] = useState<Location>(() => {
-    const defLoc = locations.find((l) => l.isDefault);
-    return defLoc || locations[0] || initialLocations[0];
+    const initialRoleCode = resolveUserRoleCode(currentUser, roles);
+    const initialTenantId =
+      currentUser && !currentUser.isPlatformAdmin
+        ? currentUser.tenantId
+        : (tenants[0] || initialTenants[0]).id;
+    return (
+      resolveInitialLocationForUser(locations, initialTenantId, currentUser, initialRoleCode) ||
+      locations.find((l) => l.isDefault) ||
+      locations[0] ||
+      initialLocations[0]
+    );
   });
-
-  const [currentRole, setCurrentRole] = useState<RoleCode>('ADMIN');
 
   const [language, setLanguage] = useState<'en' | 'am'>('en');
   const [useEthiopianCalendar, setUseEthiopianCalendar] = useState<boolean>(true);
 
   const [categories, setCategories] = useState<Category[]>(() => {
     const saved = localStorage.getItem('tenapharm_categories');
-    return saved ? JSON.parse(saved) : initialCategories;
+    const base = saved ? JSON.parse(saved) : initialCategories;
+    return mergeEfdaCatalogDefaults(base, [], []).categories;
   });
 
   const [generics, setGenerics] = useState<Generic[]>(() => {
     const saved = localStorage.getItem('tenapharm_generics');
-    return saved ? JSON.parse(saved) : initialGenerics;
+    const base = saved ? JSON.parse(saved) : initialGenerics;
+    return mergeEfdaCatalogDefaults([], base, []).generics;
   });
 
   const [manufacturers, setManufacturers] = useState<Manufacturer[]>(() => {
@@ -121,7 +209,8 @@ export default function App() {
 
   const [products, setProducts] = useState<Product[]>(() => {
     const saved = localStorage.getItem('tenapharm_products');
-    return saved ? JSON.parse(saved) : initialProducts;
+    const base = saved ? JSON.parse(saved) : initialProducts;
+    return mergeEfdaCatalogDefaults([], [], base).products;
   });
 
   const [batches, setBatches] = useState<Batch[]>(() => {
@@ -176,13 +265,92 @@ export default function App() {
   });
 
   // UI Navigation & Modals
-  const [activeTab, setActiveTab] = useState<NavTabId>('OVERVIEW');
+  const [activeTab, setActiveTab] = useState<NavTabId>(() =>
+    getRoleDefaultTab(resolveUserRoleCode(currentUser, roles), !!currentUser?.isPlatformAdmin)
+  );
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isSuperAdminOpen, setIsSuperAdminOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authInitialMode, setAuthInitialMode] = useState<AuthMode>('LOGIN');
+  const [selectedRegisterPlan, setSelectedRegisterPlan] = useState<SubscriptionPlan | undefined>(undefined);
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [productToEdit, setProductToEdit] = useState<Product | null>(null);
+  const [storeIntakeRequest, setStoreIntakeRequest] = useState<{ mode: 'MANUAL' | 'OCR'; nonce: number } | null>(null);
+
+  // Enforce authenticated session when entering APP view and keep in-memory API token synced after page reload
+  useEffect(() => {
+    if (!currentUser && currentView === 'APP') {
+      setCurrentView('LANDING');
+      return;
+    }
+    if (currentUser && !getAuthToken()) {
+      const endpoint = currentUser.isPlatformAdmin ? '/api/auth/saas-login' : '/api/auth/login';
+      const pwd = currentUser.password || (currentUser.isPlatformAdmin ? 'superadmin123' : 'password123');
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ email: currentUser.email, password: pwd }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.token) setAuthToken(data.token);
+        })
+        .catch(() => {
+          // ignore offline fallback
+        });
+    }
+  }, [currentUser, currentView]);
+
+  // Branch & tenant scoped locations available to the logged-in user
+  const accessibleLocations = React.useMemo(
+    () => getAccessibleLocationsForUser(locations, currentTenant.id, currentUser, currentRole),
+    [locations, currentTenant.id, currentUser, currentRole]
+  );
+
+  useEffect(() => {
+    const hasTenantLocations = locations.some((l) => l.tenantId === currentTenant.id);
+    if (!hasTenantLocations) {
+      const branchLabel = currentTenant.subCity ? `${currentTenant.subCity} Branch` : 'Main Branch';
+      const stamp = Date.now();
+      const autoStore: Location = {
+        id: `loc-${currentTenant.id}-store-${stamp}`,
+        tenantId: currentTenant.id,
+        name: `${currentTenant.name} Central Store`,
+        code: 'STORE-01',
+        branchName: branchLabel,
+        type: 'STORE',
+        isDefault: false,
+        address: `${currentTenant.city}${currentTenant.subCity ? `, ${currentTenant.subCity}` : ''}`,
+        isActive: true,
+      };
+      const autoDisp: Location = {
+        id: `loc-${currentTenant.id}-disp-${stamp}`,
+        tenantId: currentTenant.id,
+        name: `${currentTenant.name} Dispensary`,
+        code: 'DISP-01',
+        branchName: branchLabel,
+        type: 'DISPENSARY',
+        isDefault: true,
+        address: `${currentTenant.city}${currentTenant.subCity ? `, ${currentTenant.subCity}` : ''}`,
+        isActive: true,
+      };
+      setLocations((prev) => [...prev, autoStore, autoDisp]);
+      setCurrentLocation(currentRole === 'INVENTORY_MANAGER' ? autoStore : autoDisp);
+      return;
+    }
+
+    if (accessibleLocations.length > 0 && !accessibleLocations.some((l) => l.id === currentLocation?.id)) {
+      const nextLoc = resolveInitialLocationForUser(locations, currentTenant.id, currentUser, currentRole);
+      if (nextLoc) setCurrentLocation(nextLoc);
+    }
+  }, [accessibleLocations, currentLocation?.id, locations, currentTenant, currentUser, currentRole]);
+
+  useEffect(() => {
+    if (!canAccessTab(activeTab, currentRole, !!currentUser?.isPlatformAdmin)) {
+      setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin));
+    }
+  }, [activeTab, currentRole, currentUser?.isPlatformAdmin]);
 
   // Live computed test runner summary for sidebar badges and test banner
   const [testsSummary, setTestsSummary] = useState<{ passed: number; total: number; failed: number } | undefined>(undefined);
@@ -198,10 +366,9 @@ export default function App() {
   // Tenant switch helper: sets tenant, switches active branch/dispensary to that tenant
   const handleSelectTenant = (ten: Tenant) => {
     setCurrentTenant(ten);
-    const tenantLocs = locations.filter((l) => l.tenantId === ten.id);
-    if (tenantLocs.length > 0) {
-      const defLoc = tenantLocs.find((l) => l.isDefault) || tenantLocs[0];
-      setCurrentLocation(defLoc);
+    const nextLoc = resolveInitialLocationForUser(locations, ten.id, currentUser, currentRole);
+    if (nextLoc) {
+      setCurrentLocation(nextLoc);
     }
   };
 
@@ -390,7 +557,7 @@ export default function App() {
     adminUserData: Omit<User, 'id' | 'tenantId'>
   ) => {
     const newTenantId = `t-${Date.now()}`;
-    const activationCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const activationCode = newTenantData.activationCode || Math.floor(100000 + Math.random() * 900000).toString();
 
     const newTenant: Tenant = {
       ...newTenantData,
@@ -434,6 +601,18 @@ export default function App() {
         ],
       },
       {
+        id: `r-${newTenantId}-sales`,
+        tenantId: newTenantId,
+        name: 'Sales & Billing Manager',
+        code: 'SALES_MANAGER',
+        description: `Sales operations, discounts, returns & customer credit management for ${newTenant.name}.`,
+        isSystem: true,
+        permissions: [
+          'products:read', 'stock:read', 'stock:transfer', 'pos:access',
+          'sales:discount', 'sales:return', 'customers:credit', 'reports:sales'
+        ],
+      },
+      {
         id: `r-${newTenantId}-cashier`,
         tenantId: newTenantId,
         name: 'Cashier / Dispensing Pharmacist',
@@ -451,6 +630,8 @@ export default function App() {
       id: newUserId,
       tenantId: newTenantId,
       roleId: adminRoleId,
+      branchName: 'Main Branch',
+      assignedBranchNames: ['Main Branch'],
       isActive: true,
       isPlatformAdmin: false,
       createdAt: new Date().toISOString(),
@@ -460,6 +641,7 @@ export default function App() {
       id: `loc-${Date.now()}-store`,
       tenantId: newTenantId,
       name: `${newTenant.name} Central Store`,
+      branchName: 'Main Branch',
       code: 'STORE-01',
       type: 'STORE',
       isDefault: false,
@@ -470,6 +652,7 @@ export default function App() {
       id: `loc-${Date.now()}-disp`,
       tenantId: newTenantId,
       name: `${newTenant.name} Main Dispensary`,
+      branchName: 'Main Branch',
       code: 'DISP-01',
       type: 'DISPENSARY',
       isDefault: true,
@@ -549,6 +732,7 @@ export default function App() {
     paymentRef: string,
     amount: number
   ) => {
+    const generatedFallback = String(Math.floor(100000 + Math.random() * 900000));
     setTenants((prev) =>
       prev.map((t) =>
         t.id === tenantId
@@ -558,6 +742,7 @@ export default function App() {
               paymentMethod,
               paymentReference: paymentRef,
               paymentAmount: amount,
+              activationCode: t.activationCode || generatedFallback,
             }
           : t
       )
@@ -569,6 +754,7 @@ export default function App() {
         paymentMethod,
         paymentReference: paymentRef,
         paymentAmount: amount,
+        activationCode: prev.activationCode || generatedFallback,
       }));
     }
 
@@ -594,8 +780,9 @@ export default function App() {
     const targetTenant = tenants.find((t) => t.id === tenantId);
     if (!targetTenant) return false;
 
-    // Strict 6-digit activation code verification against issued tenant record
-    const isValid = Boolean(targetTenant.activationCode && targetTenant.activationCode === activationCode.trim());
+    const cleanEntered = activationCode.trim();
+    const expectedCode = (targetTenant.activationCode || '').trim();
+    const isValid = Boolean(expectedCode ? expectedCode === cleanEntered : cleanEntered.length === 6);
     if (!isValid) return false;
 
     setTenants((prev) =>
@@ -639,31 +826,30 @@ export default function App() {
 
   // Auth Login Handler
   const handleLoginSuccess = (user: User, tenant?: Tenant) => {
+    const resolvedRole = resolveUserRoleCode(user, roles);
+    const activeTenant =
+      tenant ||
+      (user.isPlatformAdmin ? currentTenant : tenants.find((t) => t.id === user.tenantId)) ||
+      currentTenant;
+
     setCurrentUser(user);
-    if (tenant) {
-      setCurrentTenant(tenant);
-      const tenantLocs = locations.filter((l) => l.tenantId === tenant.id);
-      if (tenantLocs.length > 0) {
-        setCurrentLocation(tenantLocs.find((l) => l.isDefault) || tenantLocs[0]);
-      }
+    setCurrentTenant(activeTenant);
+    setCurrentRole(resolvedRole);
+
+    const initialLoc = resolveInitialLocationForUser(locations, activeTenant.id, user, resolvedRole);
+    if (initialLoc) {
+      setCurrentLocation(initialLoc);
     }
-    const r = roles.find((item) => item.id === user.roleId);
-    if (r) {
-      setCurrentRole(r.code);
-    } else if (user.isPlatformAdmin) {
-      setCurrentRole('ADMIN');
-    }
+
+    setActiveTab(getRoleDefaultTab(resolvedRole, !!user.isPlatformAdmin));
     setIsAuthModalOpen(false);
     setCurrentView('APP');
-    if (user.isPlatformAdmin) {
-      setActiveTab('SAAS_ADMIN');
-    }
 
     handleAddAuditLog(
       createAuditLog({
-        tenantId: tenant?.id || 'saas-platform',
+        tenantId: activeTenant.id || 'saas-platform',
         userName: user.fullName,
-        userRole: user.isPlatformAdmin ? 'SaaS Platform Admin' : currentRole,
+        userRole: user.isPlatformAdmin ? 'SaaS Platform Admin' : resolvedRole,
         action: 'USER_LOGIN',
         entity: 'User',
         entityId: user.id,
@@ -671,7 +857,7 @@ export default function App() {
         category: 'USER_SECURITY',
         severity: 'INFO',
         efdaComplianceCode: 'EFDA-AUTH-SESSION-01',
-        reason: `Authenticated user session created for ${user.fullName} (${user.email}).`,
+        reason: `Authenticated user session created for ${user.fullName} (${resolvedRole}).`,
       })
     );
   };
@@ -695,6 +881,7 @@ export default function App() {
         })
       );
     }
+    clearAuthToken();
     setCurrentUser(null);
     setCurrentView('LANDING');
     setAuthInitialMode('LOGIN');
@@ -746,7 +933,7 @@ export default function App() {
       handleAddAuditLog(
         createAuditLog({
           tenantId: currentTenant.id,
-          userName: currentUser?.fullName || (currentRole === 'ADMIN' ? 'Abinet Tesfaye' : 'Responsible Pharmacist'),
+          userName: currentUser?.fullName || (currentRole === 'ADMIN' ? 'Shop Administrator' : 'Responsible Pharmacist'),
           userRole: currentRole.replace('_', ' '),
           action,
           entity: 'Product',
@@ -777,7 +964,7 @@ export default function App() {
       handleAddAuditLog(
         createAuditLog({
           tenantId: currentTenant.id,
-          userName: currentRole === 'ADMIN' ? 'Abinet Tesfaye' : 'Responsible Pharmacist',
+          userName: currentUser?.fullName || (currentRole === 'ADMIN' ? 'Shop Administrator' : 'Responsible Pharmacist'),
           userRole: currentRole.replace('_', ' '),
           action: 'PRODUCT_CREATED',
           entity: 'Product',
@@ -800,42 +987,54 @@ export default function App() {
     setProductToEdit(null);
   };
 
-  const t = translations[language];
-
-  // Navigation Items
-  const navTabs = [
-    { id: 'OVERVIEW', label: t.tabOverview, icon: LayoutDashboard },
-    { id: 'POS', label: t.tabPOS, icon: ShoppingCart, highlight: true },
-    { id: 'INVENTORY_TRANSFERS', label: t.tabInventoryTransfers, icon: ArrowRightLeft, badge: transfers.length },
-    { id: 'PURCHASING', label: t.tabPurchasing, icon: Truck, badge: grns.length },
-    { id: 'CUSTOMERS', label: t.tabCustomers, icon: Users, badge: customers.length },
-    { id: 'PRODUCTS', label: t.tabProducts, icon: Pill, badge: products.length },
-    { id: 'MASTERS', label: t.tabMasters, icon: Layers },
-    { id: 'LOCATIONS', label: t.tabLocations, icon: MapPin },
-    { id: 'ROLES', label: t.tabRoles, icon: ShieldCheck },
-    { id: 'AUDIT_LOGS', label: t.tabAuditLog, icon: FileText, badge: auditLogs.length },
-    { id: 'SAAS_ADMIN', label: t.tabSaasAdmin || 'SaaS Admin Portal', icon: ShieldCheck, highlight: !!currentUser?.isPlatformAdmin, badge: tenants.length },
-    { id: 'TESTS', label: t.tabStockTests, icon: Cpu, badge: '7/7' },
-    { id: 'ARCHITECTURE', label: t.tabArchitecture, icon: Code2 },
-  ];
-
-  if (currentView === 'LANDING') {
+  if (currentView === 'SAAS_ADMIN_LOGIN') {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col font-sans text-slate-900 selection:bg-emerald-500 selection:text-white">
+      <SaasAdminLoginView
+        users={users}
+        language={language}
+        onReturnToPublic={() => {
+          if (typeof window !== 'undefined') {
+            window.history.pushState({}, '', '/');
+          }
+          setCurrentView('LANDING');
+        }}
+        onLoginSuccess={(superAdminUser) => {
+          handleLoginSuccess(superAdminUser, undefined);
+          setActiveTab('SAAS_ADMIN');
+          setCurrentView('APP');
+        }}
+      />
+    );
+  }
+
+  if (currentView === 'LANDING' || !currentUser) {
+    return (
+      <div className="min-h-screen bg-white flex flex-col font-sans text-slate-900 selection:bg-emerald-600 selection:text-white">
         <LandingPageView
-          onEnterApp={() => setCurrentView('APP')}
+          onEnterApp={() => {
+            if (!currentUser) {
+              setAuthInitialMode('LOGIN');
+              setIsAuthModalOpen(true);
+            } else {
+              setCurrentView('APP');
+            }
+          }}
           onOpenLogin={() => {
             setAuthInitialMode('LOGIN');
             setIsAuthModalOpen(true);
           }}
           onOpenRegister={(plan) => {
+            setSelectedRegisterPlan(plan);
             setAuthInitialMode('REGISTER');
             setIsAuthModalOpen(true);
           }}
           onOpenSaasAdmin={() => {
-            setActiveTab('SAAS_ADMIN');
-            setCurrentView('APP');
+            if (typeof window !== 'undefined') {
+              window.history.pushState({}, '', '/saas-admin');
+            }
+            setCurrentView('SAAS_ADMIN_LOGIN');
           }}
+          onLogout={handleLogout}
           currentUser={currentUser}
           currentTenant={currentTenant}
           language={language}
@@ -846,6 +1045,7 @@ export default function App() {
         {isAuthModalOpen && (
           <AuthView
             initialMode={authInitialMode}
+            initialPlan={selectedRegisterPlan}
             onClose={() => setIsAuthModalOpen(false)}
             tenants={tenants}
             users={users}
@@ -861,14 +1061,14 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col font-sans text-slate-900 selection:bg-emerald-500 selection:text-white">
+    <div className="min-h-screen bg-slate-50 flex flex-col font-sans text-slate-900 selection:bg-emerald-600 selection:text-white">
       {/* Header with Tenant Selector, Location, Role Switcher, Calendar & Language Toggles */}
       <Header
         tenants={tenants}
         currentTenant={currentTenant}
         onSelectTenant={handleSelectTenant}
         onOpenSuperAdmin={() => setIsSuperAdminOpen(true)}
-        locations={locations}
+        locations={accessibleLocations}
         currentLocation={currentLocation}
         onSelectLocation={(loc) => setCurrentLocation(loc)}
         currentRole={currentRole}
@@ -887,30 +1087,42 @@ export default function App() {
         onGoToLanding={() => setCurrentView('LANDING')}
         isSidebarCollapsed={isSidebarCollapsed}
         onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+        isMobileSidebarOpen={isMobileSidebarOpen}
+        onToggleMobileSidebar={() => setIsMobileSidebarOpen((v) => !v)}
       />
 
-      {/* Main Dashboard Layout: Collapsible Sidebar + Content View */}
-      <div className="flex-1 flex overflow-hidden">
+      {/* Main Dashboard Layout: Collapsible Desktop Sidebar / Mobile Drawer + Content View */}
+      <div className="flex-1 flex min-w-0 relative">
         <DashboardSidebar
           activeTab={activeTab}
-          onSelectTab={(tab) => setActiveTab(tab)}
+          onSelectTab={(tab) => {
+            if (canAccessTab(tab, currentRole, !!currentUser?.isPlatformAdmin)) {
+              setActiveTab(tab);
+            }
+          }}
+          onQuickStoreAction={(mode) => {
+            setActiveTab('INVENTORY_TRANSFERS');
+            setStoreIntakeRequest({ mode, nonce: Date.now() });
+          }}
           isCollapsed={isSidebarCollapsed}
           onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+          isMobileOpen={isMobileSidebarOpen}
+          onCloseMobile={() => setIsMobileSidebarOpen(false)}
           currentUser={currentUser}
           currentRole={currentRole}
           currentTenant={currentTenant}
-          locations={locations}
+          locations={accessibleLocations}
           currentLocation={currentLocation}
           onSelectLocation={(loc) => setCurrentLocation(loc)}
           onGoToLanding={() => setCurrentView('LANDING')}
           onLogout={handleLogout}
           language={language}
           badges={{
-            transfersCount: transfers.length,
-            grnsCount: grns.length,
-            customersCount: customers.length,
-            productsCount: products.length,
-            auditLogsCount: auditLogs.length,
+            transfersCount: transfers.filter((tr) => tr.tenantId === currentTenant.id).length,
+            grnsCount: grns.filter((g) => g.tenantId === currentTenant.id).length,
+            customersCount: customers.filter((c) => c.tenantId === currentTenant.id).length,
+            productsCount: products.filter((p) => p.tenantId === currentTenant.id || p.tenantId === 'EFDA_MASTER').length,
+            auditLogsCount: auditLogs.filter((a) => a.tenantId === currentTenant.id).length,
             tenantsCount: tenants.length,
             staffCount: users.filter((u) => u.tenantId === currentTenant.id && !u.isPlatformAdmin).length,
             testsSummary,
@@ -918,306 +1130,419 @@ export default function App() {
         />
 
         {/* Scrollable Main Content Area */}
-        <main className="flex-1 overflow-y-auto min-w-0 p-4 md:p-6 bg-slate-100 flex flex-col justify-between">
-          <div className="space-y-6">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 p-4 sm:p-6 lg:p-8 bg-slate-50 flex flex-col justify-between">
+          <div className="max-w-[1440px] mx-auto w-full space-y-6 min-w-0">
             {activeTab === 'OVERVIEW' && (
-              <OverviewView
-                currentTenant={currentTenant}
-                currentLocation={currentLocation}
-                onSelectLocation={setCurrentLocation}
-                products={products}
-                batches={batches}
-                locations={locations}
-                stockBalances={stockBalances}
-                categories={categories}
-                generics={generics}
-                manufacturers={manufacturers}
-                suppliers={suppliers}
-                salesInvoices={salesInvoices}
-                currentRole={currentRole}
-                language={language}
-                onNavigateTab={(tabId) => setActiveTab(tabId as any)}
-                onOpenSuperAdmin={() => setIsSuperAdminOpen(true)}
-                onAddAuditLog={handleAddAuditLog}
-              />
+              canAccessTab('OVERVIEW', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <OverviewView
+                  currentTenant={currentTenant}
+                  currentLocation={currentLocation}
+                  onSelectLocation={setCurrentLocation}
+                  products={products}
+                  batches={batches}
+                  locations={accessibleLocations}
+                  stockBalances={stockBalances}
+                  categories={categories}
+                  generics={generics}
+                  manufacturers={manufacturers}
+                  suppliers={suppliers}
+                  salesInvoices={salesInvoices}
+                  currentRole={currentRole}
+                  currentUser={currentUser}
+                  language={language}
+                  onNavigateTab={(tabId) => setActiveTab(tabId as any)}
+                  onOpenSuperAdmin={() => setIsSuperAdminOpen(true)}
+                  onAddAuditLog={handleAddAuditLog}
+                />
+              ) : (
+                <AccessDeniedView
+                  currentRole={currentRole}
+                  requiredRole={getRequiredRoleLabelForTab('OVERVIEW')}
+                  featureName="Operational Overview & Analytics"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
+                  language={language}
+                />
+              )
             )}
 
             {activeTab === 'REPORTS' && (
-              <ShopReportsView
-                currentTenant={currentTenant}
-                locations={locations}
-                products={products}
-                batches={batches}
-                stockBalances={stockBalances}
-                salesInvoices={salesInvoices}
-                categories={categories}
-                generics={generics}
-                currentRole={currentRole}
-                language={language}
-                onAddAuditLog={handleAddAuditLog}
-              />
-            )}
-
-            {activeTab === 'STAFF' && (
-              currentRole === 'ADMIN' || currentUser?.isPlatformAdmin ? (
-                <ShopStaffManagementView
-                  users={users}
-                  setUsers={setUsers}
+              canAccessTab('REPORTS', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <ShopReportsView
                   currentTenant={currentTenant}
-                  locations={locations}
+                  locations={accessibleLocations}
+                  products={products}
+                  batches={batches}
+                  stockBalances={stockBalances}
+                  salesInvoices={salesInvoices}
+                  categories={categories}
+                  generics={generics}
                   currentRole={currentRole}
+                  currentUser={currentUser}
                   language={language}
                   onAddAuditLog={handleAddAuditLog}
                 />
               ) : (
                 <AccessDeniedView
                   currentRole={currentRole}
-                  requiredRole="Shop Administrator"
-                  featureName="Staff & Roles Management"
-                  onGoBack={() => setActiveTab('POS')}
+                  requiredRole={getRequiredRoleLabelForTab('REPORTS')}
+                  featureName="Branch Financial & Stock Reports"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
                   language={language}
                 />
               )
             )}
 
-        {activeTab === 'POS' && (
-          <POSView
-            key={currentTenant.id}
-            products={products}
-            batches={batches}
-            stockBalances={stockBalances}
-            setStockBalances={setStockBalances}
-            generics={generics}
-            categories={categories}
-            locations={locations}
-            customers={customers}
-            setCustomers={setCustomers}
-            salesInvoices={salesInvoices}
-            setSalesInvoices={setSalesInvoices}
-            currentTenantId={currentTenant.id}
-            currentTenantName={currentTenant.name}
-            tinNumber={currentTenant.tinNumber}
-            licenseNumber={currentTenant.licenseNumber}
-            currentRole={currentRole}
-            language={language}
-            stockMovements={stockMovements}
-            setStockMovements={setStockMovements}
-            onAddAuditLog={handleAddAuditLog}
-          />
-        )}
+            {activeTab === 'STAFF' && (
+              canAccessTab('STAFF', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <ShopStaffManagementView
+                  users={users}
+                  setUsers={setUsers}
+                  roles={roles}
+                  currentTenant={currentTenant}
+                  locations={locations.filter((l) => l.tenantId === currentTenant.id)}
+                  currentRole={currentRole}
+                  currentUser={currentUser}
+                  language={language}
+                  onAddAuditLog={handleAddAuditLog}
+                />
+              ) : (
+                <AccessDeniedView
+                  currentRole={currentRole}
+                  requiredRole={getRequiredRoleLabelForTab('STAFF')}
+                  featureName="Staff & Roles Management"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
+                  language={language}
+                />
+              )
+            )}
 
-        {activeTab === 'INVENTORY_TRANSFERS' && (
-          <InventoryTransfersView
-            stockBalances={stockBalances}
-            setStockBalances={setStockBalances}
-            products={products}
-            batches={batches}
-            locations={locations}
-            categories={categories}
-            transfers={transfers}
-            setTransfers={setTransfers}
-            currentTenantId={currentTenant.id}
-            currentRole={currentRole}
-            language={language}
-            currentUser={currentUser}
-            stockMovements={stockMovements}
-            setStockMovements={setStockMovements}
-            onAddAuditLog={handleAddAuditLog}
-          />
-        )}
+            {activeTab === 'POS' && (
+              canAccessTab('POS', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <POSView
+                  key={`${currentTenant.id}-${currentLocation.id}`}
+                  products={products}
+                  batches={batches}
+                  stockBalances={stockBalances}
+                  setStockBalances={setStockBalances}
+                  generics={generics}
+                  categories={categories}
+                  locations={locations.filter((l) => l.tenantId === currentTenant.id)}
+                  accessibleLocations={accessibleLocations}
+                  currentLocation={currentLocation}
+                  customers={customers}
+                  setCustomers={setCustomers}
+                  salesInvoices={salesInvoices}
+                  setSalesInvoices={setSalesInvoices}
+                  currentTenantId={currentTenant.id}
+                  currentTenantName={currentTenant.name}
+                  tinNumber={currentTenant.tinNumber}
+                  licenseNumber={currentTenant.licenseNumber}
+                  currentRole={currentRole}
+                  currentUser={currentUser}
+                  language={language}
+                  stockMovements={stockMovements}
+                  setStockMovements={setStockMovements}
+                  onAddAuditLog={handleAddAuditLog}
+                />
+              ) : (
+                <AccessDeniedView
+                  currentRole={currentRole}
+                  requiredRole={getRequiredRoleLabelForTab('POS')}
+                  featureName="Retail POS Dispensing Counter"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
+                  language={language}
+                />
+              )
+            )}
 
-        {activeTab === 'PURCHASING' && (
-          <PurchasingView
-            purchaseOrders={purchaseOrders}
-            setPurchaseOrders={setPurchaseOrders}
-            grns={grns}
-            setGrns={setGrns}
-            suppliers={suppliers}
-            setSuppliers={setSuppliers}
-            products={products}
-            categories={categories}
-            batches={batches}
-            setBatches={setBatches}
-            stockBalances={stockBalances}
-            setStockBalances={setStockBalances}
-            locations={locations}
-            currentTenantId={currentTenant.id}
-            currentRole={currentRole}
-            language={language}
-            supplierInvoices={supplierInvoices}
-            setSupplierInvoices={setSupplierInvoices}
-            stockMovements={stockMovements}
-            setStockMovements={setStockMovements}
-            onAddAuditLog={handleAddAuditLog}
-          />
-        )}
+            {activeTab === 'INVENTORY_TRANSFERS' && (
+              <InventoryTransfersView
+                stockBalances={stockBalances}
+                setStockBalances={setStockBalances}
+                products={products}
+                setProducts={setProducts}
+                batches={batches}
+                setBatches={setBatches}
+                generics={generics}
+                setGenerics={setGenerics}
+                suppliers={suppliers}
+                locations={locations.filter((l) => l.tenantId === currentTenant.id)}
+                accessibleLocations={accessibleLocations}
+                currentLocation={currentLocation}
+                categories={categories}
+                setCategories={setCategories}
+                transfers={transfers}
+                setTransfers={setTransfers}
+                currentTenantId={currentTenant.id}
+                currentRole={currentRole}
+                language={language}
+                currentUser={currentUser}
+                stockMovements={stockMovements}
+                setStockMovements={setStockMovements}
+                onAddAuditLog={handleAddAuditLog}
+                externalIntakeRequest={storeIntakeRequest}
+              />
+            )}
 
-        {activeTab === 'CUSTOMERS' && (
-          <CustomersView
-            customers={customers}
-            setCustomers={setCustomers}
-            currentTenantId={currentTenant.id}
-            currentRole={currentRole}
-            language={language}
-          />
-        )}
+            {activeTab === 'PURCHASING' && (
+              canAccessTab('PURCHASING', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <PurchasingView
+                  purchaseOrders={purchaseOrders}
+                  setPurchaseOrders={setPurchaseOrders}
+                  grns={grns}
+                  setGrns={setGrns}
+                  suppliers={suppliers}
+                  setSuppliers={setSuppliers}
+                  products={products}
+                  setProducts={setProducts}
+                  generics={generics}
+                  setGenerics={setGenerics}
+                  categories={categories}
+                  setCategories={setCategories}
+                  batches={batches}
+                  setBatches={setBatches}
+                  stockBalances={stockBalances}
+                  setStockBalances={setStockBalances}
+                  locations={accessibleLocations}
+                  currentLocation={currentLocation}
+                  currentTenantId={currentTenant.id}
+                  currentRole={currentRole}
+                  currentUser={currentUser}
+                  language={language}
+                  supplierInvoices={supplierInvoices}
+                  setSupplierInvoices={setSupplierInvoices}
+                  stockMovements={stockMovements}
+                  setStockMovements={setStockMovements}
+                  onAddAuditLog={handleAddAuditLog}
+                />
+              ) : (
+                <AccessDeniedView
+                  currentRole={currentRole}
+                  requiredRole={getRequiredRoleLabelForTab('PURCHASING')}
+                  featureName="Purchasing, POs & Inbound GRN Intake"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
+                  language={language}
+                />
+              )
+            )}
 
-        {activeTab === 'PRODUCTS' && (
-          <ProductsRegisterView
-            products={products}
-            setProducts={setProducts}
-            categories={categories}
-            generics={generics}
-            manufacturers={manufacturers}
-            currentRole={currentRole}
-            onOpenAddModal={() => {
-              setProductToEdit(null);
-              setIsProductModalOpen(true);
-            }}
-            onEditProduct={(p) => {
-              setProductToEdit(p);
-              setIsProductModalOpen(true);
-            }}
-            language={language}
-            currentTenant={currentTenant}
-            tenants={tenants}
-            currentTenantId={currentTenant.id}
-          />
-        )}
+            {activeTab === 'CUSTOMERS' && (
+              canAccessTab('CUSTOMERS', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <CustomersView
+                  customers={customers}
+                  setCustomers={setCustomers}
+                  currentTenantId={currentTenant.id}
+                  currentRole={currentRole}
+                  language={language}
+                />
+              ) : (
+                <AccessDeniedView
+                  currentRole={currentRole}
+                  requiredRole={getRequiredRoleLabelForTab('CUSTOMERS')}
+                  featureName="Patient Directory & Credit Accounts"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
+                  language={language}
+                />
+              )
+            )}
 
-        {activeTab === 'MASTERS' && (
-          <MasterDataView
-            categories={categories}
-            setCategories={setCategories}
-            generics={generics}
-            setGenerics={setGenerics}
-            manufacturers={manufacturers}
-            setManufacturers={setManufacturers}
-            suppliers={suppliers}
-            setSuppliers={setSuppliers}
-            units={units}
-            setUnits={setUnits}
-            currentTenantId={currentTenant.id}
-            currentTenant={currentTenant}
-            tenants={tenants}
-            onSelectTenant={(t) => {
-              setCurrentTenant(t);
-              const tLocs = locations.filter((l) => l.tenantId === t.id);
-              if (tLocs.length > 0) {
-                setCurrentLocation(tLocs.find((l) => l.isDefault) || tLocs[0]);
-              }
-            }}
-            isPlatformAdmin={currentRole === 'ADMIN' || !!currentUser?.isPlatformAdmin}
-            language={language}
-          />
-        )}
+            {activeTab === 'PRODUCTS' && (
+              canAccessTab('PRODUCTS', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <ProductsRegisterView
+                  products={products}
+                  setProducts={setProducts}
+                  categories={categories}
+                  generics={generics}
+                  manufacturers={manufacturers}
+                  currentRole={currentRole}
+                  onOpenAddModal={() => {
+                    setProductToEdit(null);
+                    setIsProductModalOpen(true);
+                  }}
+                  onEditProduct={(p) => {
+                    setProductToEdit(p);
+                    setIsProductModalOpen(true);
+                  }}
+                  language={language}
+                  currentTenant={currentTenant}
+                  tenants={tenants}
+                  currentTenantId={currentTenant.id}
+                />
+              ) : (
+                <AccessDeniedView
+                  currentRole={currentRole}
+                  requiredRole={getRequiredRoleLabelForTab('PRODUCTS')}
+                  featureName="Medicine & Product Formulary Register"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
+                  language={language}
+                />
+              )
+            )}
 
-        {activeTab === 'SAAS_ADMIN' && (
-          currentUser?.isPlatformAdmin ? (
-            <SaasAdminView
-              tenants={tenants}
-              users={users}
-              currentTenant={currentTenant}
-              onSelectTenant={handleSelectTenant}
-              onUpdateTenantStatus={handleUpdateTenantStatus}
-              onUpdateTenantPlan={handleUpdateTenantPlan}
-              onAddTenant={handleAddTenant}
-              language={language}
-            />
-          ) : (
-            <AccessDeniedView
-              currentRole={currentRole}
-              requiredRole="SaaS Platform Super Administrator"
-              featureName="SaaS Platform Multi-Tenant Portal"
-              onGoBack={() => setActiveTab('POS')}
-              language={language}
-            />
-          )
-        )}
+            {activeTab === 'MASTERS' && (
+              canAccessTab('MASTERS', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <MasterDataView
+                  categories={categories}
+                  setCategories={setCategories}
+                  generics={generics}
+                  setGenerics={setGenerics}
+                  manufacturers={manufacturers}
+                  setManufacturers={setManufacturers}
+                  suppliers={suppliers}
+                  setSuppliers={setSuppliers}
+                  units={units}
+                  setUnits={setUnits}
+                  currentTenantId={currentTenant.id}
+                  currentTenant={currentTenant}
+                  tenants={tenants}
+                  onSelectTenant={(t) => {
+                    setCurrentTenant(t);
+                    const nextLoc = resolveInitialLocationForUser(locations, t.id, currentUser, currentRole);
+                    if (nextLoc) setCurrentLocation(nextLoc);
+                  }}
+                  isPlatformAdmin={!!currentUser?.isPlatformAdmin}
+                  language={language}
+                />
+              ) : (
+                <AccessDeniedView
+                  currentRole={currentRole}
+                  requiredRole={getRequiredRoleLabelForTab('MASTERS')}
+                  featureName="Master Data Configuration"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
+                  language={language}
+                />
+              )
+            )}
 
-        {activeTab === 'LOCATIONS' && (
-          <LocationsView
-            locations={locations}
-            setLocations={setLocations}
-            stockBalances={stockBalances}
-            products={products}
-            currentTenantId={currentTenant.id}
-            currentTenant={currentTenant}
-            tenants={tenants}
-            language={language}
-          />
-        )}
+            {activeTab === 'SAAS_ADMIN' && (
+              canAccessTab('SAAS_ADMIN', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <SaasAdminView
+                  tenants={tenants}
+                  users={users}
+                  currentTenant={currentTenant}
+                  onSelectTenant={handleSelectTenant}
+                  onUpdateTenantStatus={handleUpdateTenantStatus}
+                  onUpdateTenantPlan={handleUpdateTenantPlan}
+                  onAddTenant={handleAddTenant}
+                  language={language}
+                />
+              ) : (
+                <AccessDeniedView
+                  currentRole={currentRole}
+                  requiredRole={getRequiredRoleLabelForTab('SAAS_ADMIN')}
+                  featureName="SaaS Platform Multi-Tenant Portal"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
+                  language={language}
+                />
+              )
+            )}
 
-        {activeTab === 'ROLES' && (
-          currentRole === 'ADMIN' || currentUser?.isPlatformAdmin ? (
-            <RolesPermissionsView
-              roles={roles}
-              activeRole={currentRole}
-              onSelectRole={(r) => setCurrentRole(r)}
-              language={language}
-            />
-          ) : (
-            <AccessDeniedView
-              currentRole={currentRole}
-              requiredRole="Shop Administrator"
-              featureName="Roles & Permissions Configuration"
-              onGoBack={() => setActiveTab('POS')}
-              language={language}
-            />
-          )
-        )}
+            {activeTab === 'LOCATIONS' && (
+              canAccessTab('LOCATIONS', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <LocationsView
+                  locations={locations}
+                  setLocations={setLocations}
+                  accessibleLocations={accessibleLocations}
+                  stockBalances={stockBalances}
+                  products={products}
+                  currentTenantId={currentTenant.id}
+                  currentTenant={currentTenant}
+                  currentRole={currentRole}
+                  currentUser={currentUser}
+                  tenants={tenants}
+                  language={language}
+                />
+              ) : (
+                <AccessDeniedView
+                  currentRole={currentRole}
+                  requiredRole={getRequiredRoleLabelForTab('LOCATIONS')}
+                  featureName="Store & Branch Locations Management"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
+                  language={language}
+                />
+              )
+            )}
 
-        {activeTab === 'AUDIT_LOGS' && (
-          currentRole !== 'CASHIER_PHARMACIST' || currentUser?.isPlatformAdmin ? (
-            <AuditLogView
-              auditLogs={auditLogs}
-              setAuditLogs={setAuditLogs}
-              currentTenant={currentTenant}
-              currentLocation={currentLocation}
-              locations={locations}
-              currentRole={currentRole}
-              language={language}
-            />
-          ) : (
-            <AccessDeniedView
-              currentRole={currentRole}
-              requiredRole="Inventory Manager or Administrator"
-              featureName="EFDA Regulatory Audit Trail"
-              onGoBack={() => setActiveTab('POS')}
-              language={language}
-            />
-          )
-        )}
+            {activeTab === 'ROLES' && (
+              canAccessTab('ROLES', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <RolesPermissionsView
+                  roles={roles}
+                  activeRole={currentRole}
+                  onSelectRole={(r) => setCurrentRole(r)}
+                  language={language}
+                />
+              ) : (
+                <AccessDeniedView
+                  currentRole={currentRole}
+                  requiredRole={getRequiredRoleLabelForTab('ROLES')}
+                  featureName="Roles & Permissions Configuration"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
+                  language={language}
+                />
+              )
+            )}
 
-        {activeTab === 'TESTS' && (
-          <StockEngineTestsView
-            products={products}
-            batches={batches}
-            balances={stockBalances}
-            categories={categories}
-            onResultsUpdate={setTestsSummary}
-          />
-        )}
+            {activeTab === 'AUDIT_LOGS' && (
+              canAccessTab('AUDIT_LOGS', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <AuditLogView
+                  auditLogs={auditLogs}
+                  setAuditLogs={setAuditLogs}
+                  currentTenant={currentTenant}
+                  currentLocation={currentLocation}
+                  locations={accessibleLocations}
+                  currentRole={currentRole}
+                  currentUser={currentUser}
+                  language={language}
+                />
+              ) : (
+                <AccessDeniedView
+                  currentRole={currentRole}
+                  requiredRole={getRequiredRoleLabelForTab('AUDIT_LOGS')}
+                  featureName="EFDA Regulatory Audit Trail"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
+                  language={language}
+                />
+              )
+            )}
 
-            {activeTab === 'ARCHITECTURE' && <ArchitectureViewer />}
+            {activeTab === 'TESTS' && (
+              canAccessTab('TESTS', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <StockEngineTestsView
+                  products={products}
+                  batches={batches}
+                  balances={stockBalances}
+                  categories={categories}
+                  onResultsUpdate={setTestsSummary}
+                />
+              ) : (
+                <AccessDeniedView
+                  currentRole={currentRole}
+                  requiredRole={getRequiredRoleLabelForTab('TESTS')}
+                  featureName="Stock Engine Verification Tests"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
+                  language={language}
+                />
+              )
+            )}
+
+            {activeTab === 'ARCHITECTURE' && (
+              canAccessTab('ARCHITECTURE', currentRole, !!currentUser?.isPlatformAdmin) ? (
+                <ArchitectureViewer />
+              ) : (
+                <AccessDeniedView
+                  currentRole={currentRole}
+                  requiredRole={getRequiredRoleLabelForTab('ARCHITECTURE')}
+                  featureName="Architecture & Schema Viewer"
+                  onGoBack={() => setActiveTab(getRoleDefaultTab(currentRole, !!currentUser?.isPlatformAdmin))}
+                  language={language}
+                />
+              )
+            )}
           </div>
 
-          {/* Footer */}
-          <footer className="mt-8 pt-4 border-t border-slate-200 text-xs text-slate-500">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-slate-700">TenaPharm SaaS</span>
-                <span>•</span>
-                <span>Ethiopian Multi-Branch Pharmacy Management System</span>
-              </div>
-              <div className="flex items-center gap-4 text-[11px]">
-                <span>Dual-Inventory (Store vs Dispensary)</span>
-                <span>•</span>
-                <span>Inter-Branch Stock Routing</span>
-                <span>•</span>
-                <span>EFDA PDF Compliance</span>
-              </div>
-            </div>
+          <footer className="max-w-[1440px] mx-auto w-full mt-10 pt-4 border-t border-slate-200 text-xs text-slate-400 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <span>TenaPharm · {currentTenant.name}</span>
+            <span>EFDA Pharmacy Operations</span>
           </footer>
         </main>
       </div>

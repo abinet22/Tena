@@ -1,16 +1,16 @@
 import React, { useState } from 'react';
-import {
-  MapPin, Warehouse, Store, Plus, CheckCircle2, ShieldCheck,
-  Building2, Edit3, Power, PowerOff, X, Building
-} from 'lucide-react';
-import { Location, LocationType, StockBalance, Product, Tenant } from '../types/pharmacy';
+import { Plus, Edit3, Power, PowerOff, X, Warehouse, Store } from 'lucide-react';
+import { Location, LocationType, StockBalance, Product, Tenant, RoleCode, User } from '../types/pharmacy';
 
 interface LocationsViewProps {
   locations: Location[];
   setLocations: React.Dispatch<React.SetStateAction<Location[]>>;
+  accessibleLocations?: Location[];
   stockBalances: StockBalance[];
   products: Product[];
   currentTenantId: string;
+  currentRole?: RoleCode;
+  currentUser?: User | null;
   language: 'en' | 'am';
   currentTenant?: Tenant;
   tenants?: Tenant[];
@@ -19,17 +19,21 @@ interface LocationsViewProps {
 export const LocationsView: React.FC<LocationsViewProps> = ({
   locations,
   setLocations,
+  accessibleLocations,
   stockBalances,
   products,
   currentTenantId,
+  currentRole = 'ADMIN',
+  currentUser,
   language,
-  currentTenant,
-  tenants = [],
 }) => {
-  const [showAdd, setShowAdd] = useState(false);
-  const [editingLocation, setEditingLocation] = useState<Location | null>(null);
+  const isAm = language === 'am';
+  const canManage = currentRole === 'ADMIN' || !!currentUser?.isPlatformAdmin;
+  const displayedLocations = (accessibleLocations || locations).filter((l) => l.tenantId === currentTenantId);
 
-  // Add Form State
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editing, setEditing] = useState<Location | null>(null);
+
   const [name, setName] = useState('');
   const [branchName, setBranchName] = useState('');
   const [code, setCode] = useState('');
@@ -37,522 +41,283 @@ export const LocationsView: React.FC<LocationsViewProps> = ({
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('+251 ');
 
-  // Edit Form State
-  const [editName, setEditName] = useState('');
-  const [editBranchName, setEditBranchName] = useState('');
-  const [editCode, setEditCode] = useState('');
-  const [editType, setEditType] = useState<LocationType>('DISPENSARY');
-  const [editAddress, setEditAddress] = useState('');
-  const [editPhone, setEditPhone] = useState('');
-
-  const handleStartEdit = (loc: Location) => {
-    setEditingLocation(loc);
-    setEditName(loc.name);
-    setEditBranchName(loc.branchName || '');
-    setEditCode(loc.code);
-    setEditType(loc.type);
-    setEditAddress(loc.address || '');
-    setEditPhone(loc.phone || '+251 ');
-  };
-
-  const handleSaveEdit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingLocation || !editName.trim() || !editCode.trim()) return;
-
-    setLocations((prev) =>
-      prev.map((l) =>
-        l.id === editingLocation.id
-          ? {
-              ...l,
-              name: editName.trim(),
-              branchName: editBranchName.trim() || undefined,
-              code: editCode.trim(),
-              type: editType,
-              address: editAddress.trim() || undefined,
-              phone: editPhone.trim() || undefined,
-            }
-          : l
-      )
-    );
-    setEditingLocation(null);
-  };
-
-  const handleToggleDeactivate = (locId: string) => {
-    setLocations((prev) =>
-      prev.map((l) => (l.id === locId ? { ...l, isActive: !l.isActive } : l))
-    );
-  };
-
-  const handleAddLocation = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || !code.trim()) return;
-
-    setLocations((prev) => [
-      ...prev,
-      {
-        id: `loc-${Date.now()}`,
-        tenantId: currentTenantId,
-        name: name.trim(),
-        branchName: branchName.trim() || undefined,
-        code: code.trim(),
-        type,
-        isDefault: false,
-        address: address.trim() || undefined,
-        phone: phone.trim() || undefined,
-        isActive: true,
-      },
-    ]);
-
-    setShowAdd(false);
+  const openAdd = () => {
+    setEditing(null);
     setName('');
     setBranchName('');
     setCode('');
+    setType('DISPENSARY');
     setAddress('');
     setPhone('+251 ');
+    setIsModalOpen(true);
   };
 
-  const isAm = language === 'am';
+  const openEdit = (loc: Location) => {
+    setEditing(loc);
+    setName(loc.name);
+    setBranchName(loc.branchName || '');
+    setCode(loc.code);
+    setType(loc.type);
+    setAddress(loc.address || '');
+    setPhone(loc.phone || '+251 ');
+    setIsModalOpen(true);
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !code.trim()) return;
+
+    if (editing) {
+      setLocations((prev) =>
+        prev.map((l) =>
+          l.id === editing.id
+            ? {
+                ...l,
+                name: name.trim(),
+                branchName: branchName.trim() || undefined,
+                code: code.trim(),
+                type,
+                address: address.trim() || undefined,
+                phone: phone.trim() || undefined,
+              }
+            : l
+        )
+      );
+    } else {
+      setLocations((prev) => [
+        ...prev,
+        {
+          id: `loc-${Date.now()}`,
+          tenantId: currentTenantId,
+          name: name.trim(),
+          branchName: branchName.trim() || undefined,
+          code: code.trim(),
+          type,
+          isDefault: false,
+          address: address.trim() || undefined,
+          phone: phone.trim() || undefined,
+          isActive: true,
+        },
+      ]);
+    }
+    setIsModalOpen(false);
+  };
+
+  const handleToggleActive = (locId: string) => {
+    setLocations((prev) =>
+      prev.map((l) => (l.id === locId ? { ...l, isActive: l.isActive === false } : l))
+    );
+  };
 
   return (
     <div className="space-y-6">
-      {/* Pharmacy Company Scope Attribution */}
-      {currentTenant && (
-        <div className="bg-slate-900 text-white px-4 py-3 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs border border-slate-800 shadow-xs">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center font-bold">
-              <Building2 className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-slate-100">{currentTenant.name}</span>
-                <span className="bg-emerald-500/20 text-emerald-300 text-[10px] px-1.5 py-0.2 rounded border border-emerald-500/30 font-mono">
-                  {currentTenant.licenseNumber}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400">
-                {isAm
-                  ? 'የዚህ ፋርማሲ መጋዘኖች እና መሸጫ ቅርንጫፍ ቦታዎች'
-                  : 'Physical store rooms and dispensing counters partitioned for this pharmacy tenant'}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 text-[11px]">
-            <span className="text-slate-400">
-              {locations.filter((l) => l.tenantId === currentTenantId).length}{' '}
-              {isAm ? 'ቦታዎች ተዋቅረዋል' : 'locations configured'}
-            </span>
-          </div>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
+            {isAm ? 'ቅርንጫፎችና መጋዘኖች' : 'Branches & Locations'}
+          </h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Store warehouses receive supplier deliveries; dispensaries fulfill retail POS sales.
+          </p>
         </div>
-      )}
 
-      {/* Information Banner */}
-      <div className="bg-gradient-to-r from-emerald-900 to-teal-900 text-white p-5 rounded-2xl shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-bold flex items-center gap-2">
-              <MapPin className="w-5 h-5 text-emerald-400" />
-              <span>
-                {isAm
-                  ? 'የባለብዙ ቦታ መዋቅር፡ መጋዘን (Store) እና መሸጫ (Dispensary)'
-                  : 'Multi-Location Architecture: Store vs. Dispensary'}
-              </span>
-            </h2>
-            <p className="text-xs text-emerald-200 mt-1 max-w-2xl">
-              {isAm
-                ? 'በኢትዮጵያ ፋርማሲዎች አሰራር መሰረት፣ ከአቅራቢዎች (EPSS ወዘተ) የሚገቡ መድሃኒቶች በሙሉ መጀመሪያ መጋዘን (Store) ይገባሉ። ከዚያ በኋላ ወደ መሸጫ ቆጣሪዎች (Dispensaries) በውስጥ ዝውውር ይተላለፋሉ፤ የPOS ሽያጭ ከመሸጫ ብቻ ይቀነሳል።'
-                : 'In Ethiopian pharmacy operations, all bulk inventory from suppliers (EPSS, wholesalers) is initially received into Store (warehouse/quarantine). Dispensaries receive internal transfers from the store, and retail POS sales only deduct stock from the dispensary.'}
-            </p>
-          </div>
-
+        {canManage && (
           <button
-            onClick={() => setShowAdd(!showAdd)}
-            className="flex items-center gap-1.5 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs transition-colors shadow-xs cursor-pointer"
+            type="button"
+            onClick={openAdd}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>{isAm ? 'አዲስ ቅርንጫፍ / ቦታ ጨምር' : 'Add Pharmacy Location'}</span>
+            <span>{isAm ? 'አዲስ ቦታ ጨምር' : 'Add Location'}</span>
           </button>
-        </div>
+        )}
+      </div>
 
-        {/* Operational Workflow Steps */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4 pt-4 border-t border-emerald-800 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="w-6 h-6 rounded-full bg-emerald-700/80 flex items-center justify-center font-bold text-[11px]">1</span>
-            <span>{isAm ? 'GRN በመጋዘን መቀበል' : <><strong>Receive GRN</strong> into quarantine/store</>}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-6 h-6 rounded-full bg-emerald-700/80 flex items-center justify-center font-bold text-[11px]">2</span>
-            <span>{isAm ? 'ከመጋዘን ወደ መሸጫ ማስተላለፍ' : <><strong>Transfer Store → Dispensary</strong> with dispatch ticket</>}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-6 h-6 rounded-full bg-emerald-700/80 flex items-center justify-center font-bold text-[11px]">3</span>
-            <span>{isAm ? 'በFEFO መሸጥና ማደል' : <><strong>Dispense at POS</strong> with FEFO batch deduction</>}</span>
-          </div>
+      {/* Locations Table */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-medium text-slate-500 uppercase tracking-wider">
+                <th className="py-3 px-5">Location</th>
+                <th className="py-3 px-4">Branch</th>
+                <th className="py-3 px-4">Type</th>
+                <th className="py-3 px-4 text-right">Stocked Units</th>
+                <th className="py-3 px-4">Status</th>
+                {canManage && <th className="py-3 px-5 text-right">Actions</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {displayedLocations.map((loc) => {
+                const locBalances = stockBalances.filter((sb) => sb.locationId === loc.id && sb.quantity > 0);
+                const totalUnits = locBalances.reduce((sum, sb) => sum + sb.quantity, 0);
+                const uniqueProducts = new Set(locBalances.map((sb) => sb.productId)).size;
+                const isActive = loc.isActive !== false;
+
+                return (
+                  <tr key={loc.id} className="hover:bg-slate-50/60">
+                    <td className="py-3.5 px-5">
+                      <div className="flex items-center gap-2.5">
+                        {loc.type === 'STORE' ? (
+                          <Warehouse className="w-4 h-4 text-slate-400 shrink-0" />
+                        ) : (
+                          <Store className="w-4 h-4 text-emerald-700 shrink-0" />
+                        )}
+                        <div>
+                          <p className="font-medium text-slate-900">{loc.name}</p>
+                          <p className="text-xs text-slate-500 font-mono">
+                            {loc.code}
+                            {loc.address ? ` · ${loc.address}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-4 text-xs text-slate-600">{loc.branchName || 'Main'}</td>
+                    <td className="py-3.5 px-4 text-xs font-medium text-slate-700">
+                      {loc.type === 'STORE' ? 'Store Warehouse' : 'Dispensary'}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-xs text-slate-800 tabular-nums">
+                      {totalUnits.toLocaleString()}
+                      <span className="block text-[11px] text-slate-400 font-sans">
+                        {uniqueProducts} items
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 text-xs">
+                      <span className={`font-semibold ${isActive ? 'text-emerald-700' : 'text-slate-400'}`}>
+                        {isActive ? 'Active' : 'Inactive'}
+                      </span>
+                    </td>
+                    {canManage && (
+                      <td className="py-3.5 px-5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEdit(loc)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                            title="Edit location"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleActive(loc.id)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                            title={isActive ? 'Deactivate' : 'Activate'}
+                          >
+                            {isActive ? <PowerOff className="w-4 h-4 text-rose-600" /> : <Power className="w-4 h-4 text-emerald-700" />}
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       </div>
 
-      {/* Add Location Form */}
-      {showAdd && (
-        <form onSubmit={handleAddLocation} className="bg-white p-5 rounded-2xl border border-emerald-200 shadow-sm space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h3 className="font-bold text-slate-800 text-sm flex items-center gap-2">
-              <Plus className="w-4 h-4 text-emerald-600" />
-              <span>{isAm ? 'አዲስ የፋርማሲ ቦታ / ቅርንጫፍ መዝግብ' : 'Add New Pharmacy Location / Counter'}</span>
-            </h3>
-            <button
-              type="button"
-              onClick={() => setShowAdd(false)}
-              className="text-slate-400 hover:text-slate-600 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-            <div>
-              <label className="font-semibold text-slate-700 mb-1 block">
-                {isAm ? 'የቦታው ስም *' : 'Location Name *'}
-              </label>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={isAm ? 'ለምሳሌ፡ የ2ኛ ፎቅ ታካሚዎች መሸጫ' : 'e.g. 2nd Floor Inpatient Dispensary'}
-                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 focus:ring-1 focus:ring-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label className="font-semibold text-slate-700 mb-1 block">
-                {isAm ? 'የቅርንጫፍ ስም (Branch Name)' : 'Branch Name (e.g. Bole Branch, Piassa Main)'}
-              </label>
-              <input
-                type="text"
-                value={branchName}
-                onChange={(e) => setBranchName(e.target.value)}
-                placeholder={isAm ? 'ለምሳሌ፡ ቦሌ ቅርንጫፍ' : 'e.g. Bole Branch'}
-                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 focus:ring-1 focus:ring-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label className="font-semibold text-slate-700 mb-1 block">
-                {isAm ? 'የቦታው መለያ ኮድ *' : 'Location Code *'}
-              </label>
-              <input
-                type="text"
-                required
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="e.g. DISP-02 or STORE-WH"
-                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono focus:ring-1 focus:ring-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label className="font-semibold text-slate-700 mb-1 block">
-                {isAm ? 'የቦታው አይነት *' : 'Location Type *'}
-              </label>
-              <select
-                value={type}
-                onChange={(e) => setType(e.target.value as LocationType)}
-                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
-              >
-                <option value="STORE">{isAm ? 'መጋዘን / Store (GRN የሚቀበል)' : 'Store / Central Warehouse (Receives GRN)'}</option>
-                <option value="DISPENSARY">{isAm ? 'መሸጫ / Dispensary (ለታካሚ የሚሸጥ)' : 'Dispensary / Counter (Dispenses to Patients)'}</option>
-              </select>
-            </div>
-
-            <div className="md:col-span-2">
-              <label className="font-semibold text-slate-700 mb-1 block">
-                {isAm ? 'አድራሻ' : 'Physical Address'}
-              </label>
-              <input
-                type="text"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder={isAm ? 'ክፍል ቁጥር፣ ህንፃ፣ ወለል...' : 'Room number, building, floor...'}
-                className="w-full px-3 py-1.5 rounded-lg border border-slate-300"
-              />
-            </div>
-
-            <div>
-              <label className="font-semibold text-slate-700 mb-1 block">
-                {isAm ? 'ስልክ ቁጥር' : 'Direct Phone'}
-              </label>
-              <input
-                type="text"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono"
-              />
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setShowAdd(false)}
-              className="px-3 py-1.5 text-xs text-slate-600 hover:text-slate-800 cursor-pointer"
-            >
-              {isAm ? 'ሰርዝ' : 'Cancel'}
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
-            >
-              {isAm ? 'አስቀምጥ' : 'Save Location'}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Edit Location Modal */}
-      {editingLocation && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg border border-slate-200 overflow-hidden">
-            <div className="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Edit3 className="w-4 h-4 text-emerald-400" />
-                <h3 className="font-bold text-sm">
-                  {isAm ? 'የቦታ መረጃ አድስ' : 'Edit Pharmacy Location'}
-                </h3>
-              </div>
+      {/* Add / Edit Modal */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900">
+                {editing ? 'Edit Location' : 'Add Location'}
+              </h2>
               <button
-                onClick={() => setEditingLocation(null)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-
-            <form onSubmit={handleSaveEdit} className="p-5 space-y-4 text-xs">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <form onSubmit={handleSave} className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Location Name</label>
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g., Bole Main Dispensary"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-hidden focus:border-emerald-600"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="font-semibold text-slate-700 mb-1 block">
-                    {isAm ? 'የቦታው ስም *' : 'Location Name *'}
-                  </label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Branch Group</label>
+                  <input
+                    type="text"
+                    value={branchName}
+                    onChange={(e) => setBranchName(e.target.value)}
+                    placeholder="e.g., Bole Branch"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-hidden focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Location Code</label>
                   <input
                     type="text"
                     required
-                    value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 mb-1 block">
-                    {isAm ? 'የቅርንጫፍ ስም' : 'Branch Name'}
-                  </label>
-                  <input
-                    type="text"
-                    value={editBranchName}
-                    onChange={(e) => setEditBranchName(e.target.value)}
-                    placeholder="e.g. Bole Branch"
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 mb-1 block">
-                    {isAm ? 'የቦታው መለያ ኮድ *' : 'Location Code *'}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={editCode}
-                    onChange={(e) => setEditCode(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 mb-1 block">
-                    {isAm ? 'የቦታው አይነት *' : 'Location Type *'}
-                  </label>
-                  <select
-                    value={editType}
-                    onChange={(e) => setEditType(e.target.value as LocationType)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
-                  >
-                    <option value="STORE">{isAm ? 'መጋዘን / Store' : 'Store / Central Warehouse'}</option>
-                    <option value="DISPENSARY">{isAm ? 'መሸጫ / Dispensary' : 'Dispensary / Retail Counter'}</option>
-                  </select>
-                </div>
-                <div className="md:col-span-2">
-                  <label className="font-semibold text-slate-700 mb-1 block">
-                    {isAm ? 'አድራሻ' : 'Physical Address'}
-                  </label>
-                  <input
-                    type="text"
-                    value={editAddress}
-                    onChange={(e) => setEditAddress(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300"
-                  />
-                </div>
-                <div className="md:col-span-2">
-                  <label className="font-semibold text-slate-700 mb-1 block">
-                    {isAm ? 'ስልክ ቁጥር' : 'Direct Phone'}
-                  </label>
-                  <input
-                    type="text"
-                    value={editPhone}
-                    onChange={(e) => setEditPhone(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    placeholder="e.g., BOLE-DSP-01"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm font-mono focus:outline-hidden focus:border-emerald-600"
                   />
                 </div>
               </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Type</label>
+                  <select
+                    value={type}
+                    onChange={(e) => setType(e.target.value as LocationType)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-white focus:outline-hidden focus:border-emerald-600"
+                  >
+                    <option value="DISPENSARY">Dispensary</option>
+                    <option value="STORE">Store Warehouse</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Phone</label>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-hidden focus:border-emerald-600"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Address</label>
+                <input
+                  type="text"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-hidden focus:border-emerald-600"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setEditingLocation(null)}
-                  className="px-3 py-1.5 text-slate-600 hover:text-slate-800 cursor-pointer"
+                  onClick={() => setIsModalOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
-                  {isAm ? 'ሰርዝ' : 'Cancel'}
+                  Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
                 >
-                  {isAm ? 'ለውጦችን መዝግብ' : 'Save Changes'}
+                  {editing ? 'Save Changes' : 'Add Location'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
-
-      {/* Locations Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {locations.map((loc) => {
-          const locBalances = stockBalances.filter((b) => b.locationId === loc.id);
-          const totalUnits = locBalances.reduce((acc, b) => acc + b.quantity, 0);
-
-          return (
-            <div
-              key={loc.id}
-              className={`bg-white p-5 rounded-2xl border transition-all flex flex-col justify-between ${
-                loc.isActive
-                  ? 'border-slate-200 shadow-2xs hover:border-slate-300'
-                  : 'border-slate-300/70 bg-slate-50/70 opacity-80'
-              }`}
-            >
-              <div>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-                        !loc.isActive
-                          ? 'bg-slate-200 text-slate-500'
-                          : loc.type === 'STORE'
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-emerald-100 text-emerald-800'
-                      }`}
-                    >
-                      {loc.type === 'STORE' ? (
-                        <Warehouse className="w-5 h-5" />
-                      ) : (
-                        <Store className="w-5 h-5" />
-                      )}
-                    </div>
-                    <div>
-                      <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2 flex-wrap">
-                        {loc.name}
-                        {loc.isDefault && (
-                          <span className="text-[10px] font-semibold px-2 py-0.2 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            {isAm ? 'ዋና ቆጣሪ' : 'Default Counter'}
-                          </span>
-                        )}
-                      </h3>
-                      <div className="flex items-center gap-2 text-xs text-slate-500 mt-1 flex-wrap">
-                        <span className="font-mono bg-slate-100 px-1.5 py-0.2 rounded text-[11px]">
-                          {loc.code}
-                        </span>
-                        {loc.branchName && (
-                          <span className="bg-sky-50 text-sky-700 border border-sky-200 px-1.5 py-0.2 rounded text-[10px] font-semibold flex items-center gap-1">
-                            <Building className="w-3 h-3" />
-                            {loc.branchName}
-                          </span>
-                        )}
-                        <span>•</span>
-                        <span className="font-medium text-slate-700">
-                          {loc.type === 'STORE'
-                            ? (isAm ? 'መጋዘን (Store)' : 'Bulk Store / መጋዘን')
-                            : (isAm ? 'መሸጫ (Dispensary)' : 'Retail Dispensary / መሸጫ')}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        loc.isActive
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                          : 'bg-rose-100 text-rose-800 border border-rose-200'
-                      }`}
-                    >
-                      {loc.isActive ? (isAm ? 'ንቁ' : 'Active') : (isAm ? 'ቦዘነ' : 'Deactivated')}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-600">
-                  <div className="flex items-center gap-2">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    <span>{loc.address || (isAm ? 'አድራሻ አልተገለጸም' : 'Address on file')}</span>
-                  </div>
-                  {loc.phone && (
-                    <div className="text-slate-500 font-mono text-[11px]">
-                      {isAm ? 'ስልክ' : 'Direct'}: {loc.phone}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Bottom Actions and Stock summary badge */}
-              <div className="mt-4 pt-3 border-t border-slate-100 space-y-2">
-                <div className="flex items-center justify-between text-xs bg-slate-50 p-2.5 rounded-xl">
-                  <span className="text-slate-600">{isAm ? 'የተመዘገቡ ባቾች፡' : 'Tracked Batches:'}</span>
-                  <span className="font-bold text-slate-900">
-                    {locBalances.length} {isAm ? 'ባቾች' : 'batches'} ({totalUnits.toLocaleString()} {isAm ? 'ቤዝ አሃዶች' : 'base units'})
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 text-xs pt-1">
-                  <button
-                    onClick={() => handleStartEdit(loc)}
-                    className="px-2.5 py-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg flex items-center gap-1 font-semibold transition-colors cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>{isAm ? 'አድስ' : 'Edit'}</span>
-                  </button>
-
-                  <button
-                    onClick={() => handleToggleDeactivate(loc.id)}
-                    className={`px-2.5 py-1 rounded-lg flex items-center gap-1 font-semibold text-[11px] transition-colors cursor-pointer ${
-                      loc.isActive
-                        ? 'text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200'
-                        : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200'
-                    }`}
-                  >
-                    {loc.isActive ? (
-                      <>
-                        <PowerOff className="w-3 h-3" />
-                        <span>{isAm ? 'አቦዝን' : 'Deactivate'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Power className="w-3 h-3" />
-                        <span>{isAm ? 'አግብር' : 'Activate'}</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
 };

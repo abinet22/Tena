@@ -64,16 +64,16 @@ export const StockEngineTestsView: React.FC<StockEngineTestsViewProps> = ({
     <div className="space-y-6">
       {/* Test Runner Hero Banner: Red if any test fails, Dark Slate/Emerald if all pass */}
       <div
-        className={`p-6 rounded-2xl shadow-md border transition-colors ${
+        className={`p-4 sm:p-6 rounded-2xl shadow-md border transition-colors ${
           allPassed
             ? 'bg-slate-900 text-white border-slate-800'
             : 'bg-rose-950 text-white border-rose-800 ring-2 ring-rose-500/30'
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
             <div
-              className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${
+              className={`w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center shrink-0 ${
                 allPassed
                   ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                   : 'bg-rose-500/20 text-rose-300 border border-rose-500/40 animate-pulse'
@@ -81,9 +81,9 @@ export const StockEngineTestsView: React.FC<StockEngineTestsViewProps> = ({
             >
               {allPassed ? <Cpu className="w-6 h-6" /> : <AlertTriangle className="w-6 h-6 text-rose-300" />}
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-lg font-bold">Automated Stock Engine & FEFO Test Suite</h2>
+                <h2 className="text-base sm:text-lg font-bold">Automated Stock Engine & FEFO Test Suite</h2>
                 <span
                   className={`text-xs px-2.5 py-0.5 rounded-full font-bold border ${
                     allPassed
@@ -102,17 +102,17 @@ export const StockEngineTestsView: React.FC<StockEngineTestsViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
             {lastRunTime && (
               <span className={`text-xs flex items-center gap-1 font-mono ${allPassed ? 'text-slate-400' : 'text-rose-300'}`}>
-                <Clock className="w-3.5 h-3.5" />
+                <Clock className="w-3.5 h-3.5 shrink-0" />
                 Ran at {lastRunTime}
               </span>
             )}
             <button
               onClick={executeTests}
               disabled={isRunning}
-              className={`flex items-center gap-2 px-4 py-2 text-white font-bold rounded-xl text-xs transition-colors shadow-xs disabled:opacity-50 cursor-pointer ${
+              className={`w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2 text-white font-bold rounded-xl text-xs transition-colors shadow-xs disabled:opacity-50 cursor-pointer ${
                 allPassed ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-rose-600 hover:bg-rose-500'
               }`}
             >
@@ -123,7 +123,7 @@ export const StockEngineTestsView: React.FC<StockEngineTestsViewProps> = ({
         </div>
 
         {/* Scorecard */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-6 pt-6 border-t border-slate-800/80 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-5 sm:mt-6 pt-5 sm:pt-6 border-t border-slate-800/80 text-xs">
           <div className={`${allPassed ? 'bg-slate-800/60 border-slate-700' : 'bg-rose-900/60 border-rose-800'} p-3 rounded-xl border`}>
             <span className="text-slate-300 block text-xs">Total Executed Tests</span>
             <span className="text-xl font-bold text-white mt-1 block">{totalCount} Specs</span>
@@ -169,15 +169,15 @@ export const StockEngineTestsView: React.FC<StockEngineTestsViewProps> = ({
             }`}
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="mt-0.5">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="mt-0.5 shrink-0">
                   {test.passed ? (
                     <CheckCircle2 className="w-5 h-5 text-emerald-600" />
                   ) : (
                     <XCircle className="w-6 h-6 text-rose-600" />
                   )}
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className={`font-bold text-sm ${test.passed ? 'text-slate-900' : 'text-rose-950 font-extrabold'}`}>
                       {test.name}
