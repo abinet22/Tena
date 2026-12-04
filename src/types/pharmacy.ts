@@ -82,6 +82,7 @@ export interface Category {
 export interface Generic {
   id: string;
   tenantId: string;
+  categoryId?: string;
   name: string;
   therapeuticClass?: string;
   pregnancyCategory?: 'A' | 'B' | 'C' | 'D' | 'X';

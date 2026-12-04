@@ -15,7 +15,8 @@ import {
   initialTransfers, initialSalesInvoices, initialCustomers, initialAuditLogs,
   initialSupplierInvoices, initialStockMovements
 } from './data/initialData';
-import { mergeEfdaCatalogDefaults } from './data/efdaCatalog';
+import { mergeEfdaCatalogDefaults, mergeDefaultUnits } from './data/efdaCatalog';
+import { syncCreateProduct, syncUpdateProduct } from './utils/masterDataApi';
 import { Header } from './components/Header';
 import { OverviewView } from './components/OverviewView';
 import { ProductsRegisterView } from './components/ProductsRegisterView';
@@ -204,7 +205,8 @@ export default function App() {
 
   const [units, setUnits] = useState<Unit[]>(() => {
     const saved = localStorage.getItem('tenapharm_units');
-    return saved ? JSON.parse(saved) : initialUnits;
+    const base = saved ? JSON.parse(saved) : initialUnits;
+    return mergeDefaultUnits(base);
   });
 
   const [products, setProducts] = useState<Product[]>(() => {
@@ -892,9 +894,11 @@ export default function App() {
   const handleSaveProduct = (prodData: Partial<Product>) => {
     if (productToEdit) {
       // Update existing
+      const updatedProd = { ...productToEdit, ...prodData } as Product;
       setProducts((prev) =>
-        prev.map((p) => (p.id === productToEdit.id ? ({ ...p, ...prodData } as Product) : p))
+        prev.map((p) => (p.id === productToEdit.id ? updatedProd : p))
       );
+      syncUpdateProduct(updatedProd);
       const gen = generics.find((g) => g.id === (prodData.genericId || productToEdit.genericId));
       const genName = gen ? ` (${gen.name})` : '';
 
@@ -957,6 +961,7 @@ export default function App() {
         tenantId: currentTenant.id,
       } as Product;
       setProducts((prev) => [newProd, ...prev]);
+      syncCreateProduct(newProd);
 
       const gen = generics.find((g) => g.id === newProd.genericId);
       const genName = gen ? ` (${gen.name})` : '';
@@ -1266,6 +1271,9 @@ export default function App() {
                 generics={generics}
                 setGenerics={setGenerics}
                 suppliers={suppliers}
+                units={units}
+                setUnits={setUnits}
+                manufacturers={manufacturers}
                 locations={locations.filter((l) => l.tenantId === currentTenant.id)}
                 accessibleLocations={accessibleLocations}
                 currentLocation={currentLocation}
@@ -1313,6 +1321,9 @@ export default function App() {
                   setSupplierInvoices={setSupplierInvoices}
                   stockMovements={stockMovements}
                   setStockMovements={setStockMovements}
+                  units={units}
+                  setUnits={setUnits}
+                  manufacturers={manufacturers}
                   onAddAuditLog={handleAddAuditLog}
                 />
               ) : (
@@ -1392,6 +1403,8 @@ export default function App() {
                   setSuppliers={setSuppliers}
                   units={units}
                   setUnits={setUnits}
+                  products={products}
+                  setProducts={setProducts}
                   currentTenantId={currentTenant.id}
                   currentTenant={currentTenant}
                   tenants={tenants}
@@ -1583,6 +1596,8 @@ export default function App() {
         generics={generics}
         manufacturers={manufacturers}
         units={units}
+        setUnits={setUnits}
+        tenantId={currentTenant.id}
         language={language}
       />
     </div>

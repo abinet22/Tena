@@ -1,4 +1,4 @@
-import { Category, Generic, Product } from '../types/pharmacy';
+import { Category, Generic, Product, Unit } from '../types/pharmacy';
 
 export const EFDA_MASTER_TENANT_ID = 'EFDA_MASTER';
 
@@ -176,85 +176,85 @@ export const efdaDefaultCategories: Category[] = [
  */
 export const efdaDefaultGenerics: Generic[] = [
   // Antibiotics & Antimicrobials
-  { id: 'efda-gen-amox', tenantId: EFDA_MASTER_TENANT_ID, name: 'Amoxicillin Trihydrate', therapeuticClass: 'Beta-lactam Antibiotic', pregnancyCategory: 'B', description: 'EFDA Essential first-line penicillin.' },
-  { id: 'efda-gen-amoxclav', tenantId: EFDA_MASTER_TENANT_ID, name: 'Amoxicillin + Clavulanic Acid', therapeuticClass: 'Beta-lactam / Beta-lactamase Inhibitor', pregnancyCategory: 'B', description: 'Co-amoxiclav broad-spectrum antibiotic.' },
-  { id: 'efda-gen-ampicillin', tenantId: EFDA_MASTER_TENANT_ID, name: 'Ampicillin Sodium', therapeuticClass: 'Aminopenicillin Antibiotic', pregnancyCategory: 'B' },
-  { id: 'efda-gen-cloxacillin', tenantId: EFDA_MASTER_TENANT_ID, name: 'Cloxacillin Sodium', therapeuticClass: 'Penicillinase-resistant Penicillin', pregnancyCategory: 'B' },
-  { id: 'efda-gen-azithro', tenantId: EFDA_MASTER_TENANT_ID, name: 'Azithromycin Dihydrate', therapeuticClass: 'Macrolide Antibiotic', pregnancyCategory: 'B' },
-  { id: 'efda-gen-erythro', tenantId: EFDA_MASTER_TENANT_ID, name: 'Erythromycin Stearate', therapeuticClass: 'Macrolide Antibiotic', pregnancyCategory: 'B' },
-  { id: 'efda-gen-cipro', tenantId: EFDA_MASTER_TENANT_ID, name: 'Ciprofloxacin Hydrochloride', therapeuticClass: 'Fluoroquinolone Antibiotic', pregnancyCategory: 'C' },
-  { id: 'efda-gen-levoflox', tenantId: EFDA_MASTER_TENANT_ID, name: 'Levofloxacin', therapeuticClass: 'Fluoroquinolone Antibiotic', pregnancyCategory: 'C' },
-  { id: 'efda-gen-ceftriaxone', tenantId: EFDA_MASTER_TENANT_ID, name: 'Ceftriaxone Sodium', therapeuticClass: '3rd Gen Cephalosporin (IV/IM)', pregnancyCategory: 'B' },
-  { id: 'efda-gen-cefixime', tenantId: EFDA_MASTER_TENANT_ID, name: 'Cefixime Trihydrate', therapeuticClass: '3rd Gen Oral Cephalosporin', pregnancyCategory: 'B' },
-  { id: 'efda-gen-cephalexin', tenantId: EFDA_MASTER_TENANT_ID, name: 'Cephalexin Monohydrate', therapeuticClass: '1st Gen Cephalosporin', pregnancyCategory: 'B' },
-  { id: 'efda-gen-doxy', tenantId: EFDA_MASTER_TENANT_ID, name: 'Doxycycline Hyclate', therapeuticClass: 'Tetracycline Antibiotic', pregnancyCategory: 'D' },
-  { id: 'efda-gen-metro', tenantId: EFDA_MASTER_TENANT_ID, name: 'Metronidazole', therapeuticClass: 'Nitroimidazole Antibacterial / Antiprotozoal', pregnancyCategory: 'B' },
-  { id: 'efda-gen-cotrim', tenantId: EFDA_MASTER_TENANT_ID, name: 'Sulfamethoxazole + Trimethoprim', therapeuticClass: 'Sulfonamide Combination (Co-trimoxazole)', pregnancyCategory: 'C' },
-  { id: 'efda-gen-clindamycin', tenantId: EFDA_MASTER_TENANT_ID, name: 'Clindamycin Hydrochloride', therapeuticClass: 'Lincosamide Antibiotic', pregnancyCategory: 'B' },
-  { id: 'efda-gen-nitrofurantoin', tenantId: EFDA_MASTER_TENANT_ID, name: 'Nitrofurantoin', therapeuticClass: 'Urinary Tract Antiseptic', pregnancyCategory: 'B' },
+  { id: 'efda-gen-amox', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Amoxicillin Trihydrate', therapeuticClass: 'Beta-lactam Antibiotic', pregnancyCategory: 'B', description: 'EFDA Essential first-line penicillin.' },
+  { id: 'efda-gen-amoxclav', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Amoxicillin + Clavulanic Acid', therapeuticClass: 'Beta-lactam / Beta-lactamase Inhibitor', pregnancyCategory: 'B', description: 'Co-amoxiclav broad-spectrum antibiotic.' },
+  { id: 'efda-gen-ampicillin', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Ampicillin Sodium', therapeuticClass: 'Aminopenicillin Antibiotic', pregnancyCategory: 'B' },
+  { id: 'efda-gen-cloxacillin', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Cloxacillin Sodium', therapeuticClass: 'Penicillinase-resistant Penicillin', pregnancyCategory: 'B' },
+  { id: 'efda-gen-azithro', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Azithromycin Dihydrate', therapeuticClass: 'Macrolide Antibiotic', pregnancyCategory: 'B' },
+  { id: 'efda-gen-erythro', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Erythromycin Stearate', therapeuticClass: 'Macrolide Antibiotic', pregnancyCategory: 'B' },
+  { id: 'efda-gen-cipro', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Ciprofloxacin Hydrochloride', therapeuticClass: 'Fluoroquinolone Antibiotic', pregnancyCategory: 'C' },
+  { id: 'efda-gen-levoflox', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Levofloxacin', therapeuticClass: 'Fluoroquinolone Antibiotic', pregnancyCategory: 'C' },
+  { id: 'efda-gen-ceftriaxone', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Ceftriaxone Sodium', therapeuticClass: '3rd Gen Cephalosporin (IV/IM)', pregnancyCategory: 'B' },
+  { id: 'efda-gen-cefixime', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Cefixime Trihydrate', therapeuticClass: '3rd Gen Oral Cephalosporin', pregnancyCategory: 'B' },
+  { id: 'efda-gen-cephalexin', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Cephalexin Monohydrate', therapeuticClass: '1st Gen Cephalosporin', pregnancyCategory: 'B' },
+  { id: 'efda-gen-doxy', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Doxycycline Hyclate', therapeuticClass: 'Tetracycline Antibiotic', pregnancyCategory: 'D' },
+  { id: 'efda-gen-metro', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Metronidazole', therapeuticClass: 'Nitroimidazole Antibacterial / Antiprotozoal', pregnancyCategory: 'B' },
+  { id: 'efda-gen-cotrim', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Sulfamethoxazole + Trimethoprim', therapeuticClass: 'Sulfonamide Combination (Co-trimoxazole)', pregnancyCategory: 'C' },
+  { id: 'efda-gen-clindamycin', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Clindamycin Hydrochloride', therapeuticClass: 'Lincosamide Antibiotic', pregnancyCategory: 'B' },
+  { id: 'efda-gen-nitrofurantoin', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antibiotics', name: 'Nitrofurantoin', therapeuticClass: 'Urinary Tract Antiseptic', pregnancyCategory: 'B' },
 
   // Analgesics, Antipyretics & NSAIDs
-  { id: 'efda-gen-para', tenantId: EFDA_MASTER_TENANT_ID, name: 'Paracetamol (Acetaminophen)', therapeuticClass: 'Analgesic / Antipyretic', pregnancyCategory: 'B' },
-  { id: 'efda-gen-ibuprofen', tenantId: EFDA_MASTER_TENANT_ID, name: 'Ibuprofen', therapeuticClass: 'NSAID Analgesic', pregnancyCategory: 'C' },
-  { id: 'efda-gen-diclofenac', tenantId: EFDA_MASTER_TENANT_ID, name: 'Diclofenac Sodium', therapeuticClass: 'NSAID Anti-inflammatory', pregnancyCategory: 'C' },
-  { id: 'efda-gen-meloxicam', tenantId: EFDA_MASTER_TENANT_ID, name: 'Meloxicam', therapeuticClass: 'Selective COX-2 NSAID', pregnancyCategory: 'C' },
-  { id: 'efda-gen-indomethacin', tenantId: EFDA_MASTER_TENANT_ID, name: 'Indomethacin', therapeuticClass: 'NSAID Analgesic', pregnancyCategory: 'C' },
-  { id: 'efda-gen-aspirin', tenantId: EFDA_MASTER_TENANT_ID, name: 'Acetylsalicylic Acid (Aspirin)', therapeuticClass: 'Antiplatelet / Analgesic', pregnancyCategory: 'D' },
-  { id: 'efda-gen-tramadol', tenantId: EFDA_MASTER_TENANT_ID, name: 'Tramadol Hydrochloride', therapeuticClass: 'Opioid Analgesic (Controlled)', pregnancyCategory: 'C' },
+  { id: 'efda-gen-para', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-analgesics', name: 'Paracetamol (Acetaminophen)', therapeuticClass: 'Analgesic / Antipyretic', pregnancyCategory: 'B' },
+  { id: 'efda-gen-ibuprofen', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-analgesics', name: 'Ibuprofen', therapeuticClass: 'NSAID Analgesic', pregnancyCategory: 'C' },
+  { id: 'efda-gen-diclofenac', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-analgesics', name: 'Diclofenac Sodium', therapeuticClass: 'NSAID Anti-inflammatory', pregnancyCategory: 'C' },
+  { id: 'efda-gen-meloxicam', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-analgesics', name: 'Meloxicam', therapeuticClass: 'Selective COX-2 NSAID', pregnancyCategory: 'C' },
+  { id: 'efda-gen-indomethacin', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-analgesics', name: 'Indomethacin', therapeuticClass: 'NSAID Analgesic', pregnancyCategory: 'C' },
+  { id: 'efda-gen-aspirin', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-analgesics', name: 'Acetylsalicylic Acid (Aspirin)', therapeuticClass: 'Antiplatelet / Analgesic', pregnancyCategory: 'D' },
+  { id: 'efda-gen-tramadol', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-controlled', name: 'Tramadol Hydrochloride', therapeuticClass: 'Opioid Analgesic (Controlled)', pregnancyCategory: 'C' },
 
   // Antimalarials, Antiparasitics & Antifungals
-  { id: 'efda-gen-artemether', tenantId: EFDA_MASTER_TENANT_ID, name: 'Artemether + Lumefantrine', therapeuticClass: 'Antimalarial (ACT)', pregnancyCategory: 'C' },
-  { id: 'efda-gen-chloroquine', tenantId: EFDA_MASTER_TENANT_ID, name: 'Chloroquine Phosphate', therapeuticClass: 'Antimalarial (P. vivax)', pregnancyCategory: 'C' },
-  { id: 'efda-gen-albendazole', tenantId: EFDA_MASTER_TENANT_ID, name: 'Albendazole', therapeuticClass: 'Anthelmintic (Dewormer)', pregnancyCategory: 'C' },
-  { id: 'efda-gen-mebendazole', tenantId: EFDA_MASTER_TENANT_ID, name: 'Mebendazole', therapeuticClass: 'Anthelmintic', pregnancyCategory: 'C' },
-  { id: 'efda-gen-tinidazole', tenantId: EFDA_MASTER_TENANT_ID, name: 'Tinidazole', therapeuticClass: 'Antiprotozoal', pregnancyCategory: 'C' },
-  { id: 'efda-gen-fluconazole', tenantId: EFDA_MASTER_TENANT_ID, name: 'Fluconazole', therapeuticClass: 'Systemic Triazole Antifungal', pregnancyCategory: 'C' },
-  { id: 'efda-gen-clotrimazole', tenantId: EFDA_MASTER_TENANT_ID, name: 'Clotrimazole', therapeuticClass: 'Topical / Vaginal Antifungal', pregnancyCategory: 'B' },
-  { id: 'efda-gen-ketoconazole', tenantId: EFDA_MASTER_TENANT_ID, name: 'Ketoconazole', therapeuticClass: 'Imidazole Antifungal', pregnancyCategory: 'C' },
+  { id: 'efda-gen-artemether', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antiparasitic', name: 'Artemether + Lumefantrine', therapeuticClass: 'Antimalarial (ACT)', pregnancyCategory: 'C' },
+  { id: 'efda-gen-chloroquine', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antiparasitic', name: 'Chloroquine Phosphate', therapeuticClass: 'Antimalarial (P. vivax)', pregnancyCategory: 'C' },
+  { id: 'efda-gen-albendazole', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antiparasitic', name: 'Albendazole', therapeuticClass: 'Anthelmintic (Dewormer)', pregnancyCategory: 'C' },
+  { id: 'efda-gen-mebendazole', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antiparasitic', name: 'Mebendazole', therapeuticClass: 'Anthelmintic', pregnancyCategory: 'C' },
+  { id: 'efda-gen-tinidazole', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antiparasitic', name: 'Tinidazole', therapeuticClass: 'Antiprotozoal', pregnancyCategory: 'C' },
+  { id: 'efda-gen-fluconazole', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antiparasitic', name: 'Fluconazole', therapeuticClass: 'Systemic Triazole Antifungal', pregnancyCategory: 'C' },
+  { id: 'efda-gen-clotrimazole', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antiparasitic', name: 'Clotrimazole', therapeuticClass: 'Topical / Vaginal Antifungal', pregnancyCategory: 'B' },
+  { id: 'efda-gen-ketoconazole', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antiparasitic', name: 'Ketoconazole', therapeuticClass: 'Imidazole Antifungal', pregnancyCategory: 'C' },
 
   // Cardiovascular & Antihypertensives
-  { id: 'efda-gen-amlodipine', tenantId: EFDA_MASTER_TENANT_ID, name: 'Amlodipine Besylate', therapeuticClass: 'Calcium Channel Blocker', pregnancyCategory: 'C' },
-  { id: 'efda-gen-nifedipine', tenantId: EFDA_MASTER_TENANT_ID, name: 'Nifedipine Retard', therapeuticClass: 'Calcium Channel Blocker', pregnancyCategory: 'C' },
-  { id: 'efda-gen-enalapril', tenantId: EFDA_MASTER_TENANT_ID, name: 'Enalapril Maleate', therapeuticClass: 'ACE Inhibitor', pregnancyCategory: 'D' },
-  { id: 'efda-gen-losartan', tenantId: EFDA_MASTER_TENANT_ID, name: 'Losartan Potassium', therapeuticClass: 'ARB Antihypertensive', pregnancyCategory: 'D' },
-  { id: 'efda-gen-hctz', tenantId: EFDA_MASTER_TENANT_ID, name: 'Hydrochlorothiazide (HCTZ)', therapeuticClass: 'Thiazide Diuretic', pregnancyCategory: 'B' },
-  { id: 'efda-gen-furosemide', tenantId: EFDA_MASTER_TENANT_ID, name: 'Furosemide', therapeuticClass: 'Loop Diuretic', pregnancyCategory: 'C' },
-  { id: 'efda-gen-atenolol', tenantId: EFDA_MASTER_TENANT_ID, name: 'Atenolol', therapeuticClass: 'Beta Blocker', pregnancyCategory: 'D' },
-  { id: 'efda-gen-atorvastatin', tenantId: EFDA_MASTER_TENANT_ID, name: 'Atorvastatin Calcium', therapeuticClass: 'Statin Lipid-Lowering', pregnancyCategory: 'X' },
+  { id: 'efda-gen-amlodipine', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-cvs', name: 'Amlodipine Besylate', therapeuticClass: 'Calcium Channel Blocker', pregnancyCategory: 'C' },
+  { id: 'efda-gen-nifedipine', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-cvs', name: 'Nifedipine Retard', therapeuticClass: 'Calcium Channel Blocker', pregnancyCategory: 'C' },
+  { id: 'efda-gen-enalapril', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-cvs', name: 'Enalapril Maleate', therapeuticClass: 'ACE Inhibitor', pregnancyCategory: 'D' },
+  { id: 'efda-gen-losartan', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-cvs', name: 'Losartan Potassium', therapeuticClass: 'ARB Antihypertensive', pregnancyCategory: 'D' },
+  { id: 'efda-gen-hctz', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-cvs', name: 'Hydrochlorothiazide (HCTZ)', therapeuticClass: 'Thiazide Diuretic', pregnancyCategory: 'B' },
+  { id: 'efda-gen-furosemide', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-cvs', name: 'Furosemide', therapeuticClass: 'Loop Diuretic', pregnancyCategory: 'C' },
+  { id: 'efda-gen-atenolol', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-cvs', name: 'Atenolol', therapeuticClass: 'Beta Blocker', pregnancyCategory: 'D' },
+  { id: 'efda-gen-atorvastatin', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-cvs', name: 'Atorvastatin Calcium', therapeuticClass: 'Statin Lipid-Lowering', pregnancyCategory: 'X' },
 
   // Antidiabetics
-  { id: 'efda-gen-metformin', tenantId: EFDA_MASTER_TENANT_ID, name: 'Metformin Hydrochloride', therapeuticClass: 'Biguanide Antidiabetic', pregnancyCategory: 'B' },
-  { id: 'efda-gen-glibenclamide', tenantId: EFDA_MASTER_TENANT_ID, name: 'Glibenclamide (Glyburide)', therapeuticClass: 'Sulfonylurea Antidiabetic', pregnancyCategory: 'C' },
-  { id: 'efda-gen-glimepiride', tenantId: EFDA_MASTER_TENANT_ID, name: 'Glimepiride', therapeuticClass: 'Sulfonylurea Antidiabetic', pregnancyCategory: 'C' },
-  { id: 'efda-gen-insulin-nph', tenantId: EFDA_MASTER_TENANT_ID, name: 'Human Insulin Isophane (NPH 70/30)', therapeuticClass: 'Insulin (Cold Chain)', pregnancyCategory: 'B' },
+  { id: 'efda-gen-metformin', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antidiabetics', name: 'Metformin Hydrochloride', therapeuticClass: 'Biguanide Antidiabetic', pregnancyCategory: 'B' },
+  { id: 'efda-gen-glibenclamide', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antidiabetics', name: 'Glibenclamide (Glyburide)', therapeuticClass: 'Sulfonylurea Antidiabetic', pregnancyCategory: 'C' },
+  { id: 'efda-gen-glimepiride', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antidiabetics', name: 'Glimepiride', therapeuticClass: 'Sulfonylurea Antidiabetic', pregnancyCategory: 'C' },
+  { id: 'efda-gen-insulin-nph', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-antidiabetics', name: 'Human Insulin Isophane (NPH 70/30)', therapeuticClass: 'Insulin (Cold Chain)', pregnancyCategory: 'B' },
 
   // Gastrointestinal (GI)
-  { id: 'efda-gen-omeprazole', tenantId: EFDA_MASTER_TENANT_ID, name: 'Omeprazole', therapeuticClass: 'Proton Pump Inhibitor (PPI)', pregnancyCategory: 'C' },
-  { id: 'efda-gen-pantoprazole', tenantId: EFDA_MASTER_TENANT_ID, name: 'Pantoprazole Sodium', therapeuticClass: 'Proton Pump Inhibitor (PPI)', pregnancyCategory: 'B' },
-  { id: 'efda-gen-cimetidine', tenantId: EFDA_MASTER_TENANT_ID, name: 'Cimetidine / Famotidine', therapeuticClass: 'H2 Receptor Antagonist', pregnancyCategory: 'B' },
-  { id: 'efda-gen-hyoscine', tenantId: EFDA_MASTER_TENANT_ID, name: 'Hyoscine Butylbromide', therapeuticClass: 'Antispasmodic', pregnancyCategory: 'C' },
-  { id: 'efda-gen-metoclopramide', tenantId: EFDA_MASTER_TENANT_ID, name: 'Metoclopramide Hydrochloride', therapeuticClass: 'Antiemetic / Prokinetic', pregnancyCategory: 'B' },
-  { id: 'efda-gen-loperamide', tenantId: EFDA_MASTER_TENANT_ID, name: 'Loperamide Hydrochloride', therapeuticClass: 'Antidiarrheal', pregnancyCategory: 'C' },
-  { id: 'efda-gen-ors', tenantId: EFDA_MASTER_TENANT_ID, name: 'Oral Rehydration Salts (ORS) + Zinc', therapeuticClass: 'Electrolyte / Diarrhea Therapy', pregnancyCategory: 'A' },
+  { id: 'efda-gen-omeprazole', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-gi', name: 'Omeprazole', therapeuticClass: 'Proton Pump Inhibitor (PPI)', pregnancyCategory: 'C' },
+  { id: 'efda-gen-pantoprazole', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-gi', name: 'Pantoprazole Sodium', therapeuticClass: 'Proton Pump Inhibitor (PPI)', pregnancyCategory: 'B' },
+  { id: 'efda-gen-cimetidine', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-gi', name: 'Cimetidine / Famotidine', therapeuticClass: 'H2 Receptor Antagonist', pregnancyCategory: 'B' },
+  { id: 'efda-gen-hyoscine', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-gi', name: 'Hyoscine Butylbromide', therapeuticClass: 'Antispasmodic', pregnancyCategory: 'C' },
+  { id: 'efda-gen-metoclopramide', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-gi', name: 'Metoclopramide Hydrochloride', therapeuticClass: 'Antiemetic / Prokinetic', pregnancyCategory: 'B' },
+  { id: 'efda-gen-loperamide', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-gi', name: 'Loperamide Hydrochloride', therapeuticClass: 'Antidiarrheal', pregnancyCategory: 'C' },
+  { id: 'efda-gen-ors', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-gi', name: 'Oral Rehydration Salts (ORS) + Zinc', therapeuticClass: 'Electrolyte / Diarrhea Therapy', pregnancyCategory: 'A' },
 
   // Respiratory & Allergy
-  { id: 'efda-gen-salbutamol', tenantId: EFDA_MASTER_TENANT_ID, name: 'Salbutamol (Albuterol)', therapeuticClass: 'Short-acting Beta-2 Bronchodilator', pregnancyCategory: 'C' },
-  { id: 'efda-gen-cetirizine', tenantId: EFDA_MASTER_TENANT_ID, name: 'Cetirizine Hydrochloride', therapeuticClass: '2nd Gen Antihistamine', pregnancyCategory: 'B' },
-  { id: 'efda-gen-loratadine', tenantId: EFDA_MASTER_TENANT_ID, name: 'Loratadine', therapeuticClass: 'Non-sedating Antihistamine', pregnancyCategory: 'B' },
-  { id: 'efda-gen-chlorpheniramine', tenantId: EFDA_MASTER_TENANT_ID, name: 'Chlorpheniramine Maleate', therapeuticClass: '1st Gen Antihistamine', pregnancyCategory: 'B' },
-  { id: 'efda-gen-prednisolone', tenantId: EFDA_MASTER_TENANT_ID, name: 'Prednisolone', therapeuticClass: 'Systemic Corticosteroid', pregnancyCategory: 'C' },
-  { id: 'efda-gen-dexamethasone', tenantId: EFDA_MASTER_TENANT_ID, name: 'Dexamethasone', therapeuticClass: 'Potent Corticosteroid', pregnancyCategory: 'C' },
+  { id: 'efda-gen-salbutamol', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-respiratory', name: 'Salbutamol (Albuterol)', therapeuticClass: 'Short-acting Beta-2 Bronchodilator', pregnancyCategory: 'C' },
+  { id: 'efda-gen-cetirizine', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-respiratory', name: 'Cetirizine Hydrochloride', therapeuticClass: '2nd Gen Antihistamine', pregnancyCategory: 'B' },
+  { id: 'efda-gen-loratadine', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-respiratory', name: 'Loratadine', therapeuticClass: 'Non-sedating Antihistamine', pregnancyCategory: 'B' },
+  { id: 'efda-gen-chlorpheniramine', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-respiratory', name: 'Chlorpheniramine Maleate', therapeuticClass: '1st Gen Antihistamine', pregnancyCategory: 'B' },
+  { id: 'efda-gen-prednisolone', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-respiratory', name: 'Prednisolone', therapeuticClass: 'Systemic Corticosteroid', pregnancyCategory: 'C' },
+  { id: 'efda-gen-dexamethasone', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-respiratory', name: 'Dexamethasone', therapeuticClass: 'Potent Corticosteroid', pregnancyCategory: 'C' },
 
   // Dermatology, Ophthalmic, Vitamins & IV Fluids
-  { id: 'efda-gen-hydrocortisone', tenantId: EFDA_MASTER_TENANT_ID, name: 'Hydrocortisone Acetate', therapeuticClass: 'Topical Corticosteroid', pregnancyCategory: 'C' },
-  { id: 'efda-gen-tetracycline-eye', tenantId: EFDA_MASTER_TENANT_ID, name: 'Tetracycline Hydrochloride (Ophthalmic)', therapeuticClass: 'Ophthalmic Antibiotic', pregnancyCategory: 'B' },
-  { id: 'efda-gen-cipro-eye', tenantId: EFDA_MASTER_TENANT_ID, name: 'Ciprofloxacin Ophthalmic / Otic', therapeuticClass: 'Ophthalmic / Ear Antibiotic', pregnancyCategory: 'C' },
-  { id: 'efda-gen-ferrous', tenantId: EFDA_MASTER_TENANT_ID, name: 'Ferrous Sulfate + Folic Acid', therapeuticClass: 'Hematinic / Anemia Supplement', pregnancyCategory: 'A' },
-  { id: 'efda-gen-vitbcomplex', tenantId: EFDA_MASTER_TENANT_ID, name: 'Vitamin B-Complex', therapeuticClass: 'Neurotropic / Multivitamin', pregnancyCategory: 'A' },
-  { id: 'efda-gen-vitc', tenantId: EFDA_MASTER_TENANT_ID, name: 'Ascorbic Acid (Vitamin C)', therapeuticClass: 'Water-soluble Vitamin', pregnancyCategory: 'A' },
-  { id: 'efda-gen-saline', tenantId: EFDA_MASTER_TENANT_ID, name: 'Sodium Chloride 0.9% (Normal Saline)', therapeuticClass: 'Isotonic IV Solution', pregnancyCategory: 'A' },
-  { id: 'efda-gen-ringer', tenantId: EFDA_MASTER_TENANT_ID, name: 'Ringer Lactate Solution', therapeuticClass: 'Balanced Crystalloid IV Fluid', pregnancyCategory: 'A' },
-  { id: 'efda-gen-levonorgestrel', tenantId: EFDA_MASTER_TENANT_ID, name: 'Levonorgestrel', therapeuticClass: 'Emergency Contraceptive / Progestin', pregnancyCategory: 'X' },
+  { id: 'efda-gen-hydrocortisone', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-dermatology', name: 'Hydrocortisone Acetate', therapeuticClass: 'Topical Corticosteroid', pregnancyCategory: 'C' },
+  { id: 'efda-gen-tetracycline-eye', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-ophthalmic', name: 'Tetracycline Hydrochloride (Ophthalmic)', therapeuticClass: 'Ophthalmic Antibiotic', pregnancyCategory: 'B' },
+  { id: 'efda-gen-cipro-eye', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-ophthalmic', name: 'Ciprofloxacin Ophthalmic / Otic', therapeuticClass: 'Ophthalmic / Ear Antibiotic', pregnancyCategory: 'C' },
+  { id: 'efda-gen-ferrous', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-vitamins', name: 'Ferrous Sulfate + Folic Acid', therapeuticClass: 'Hematinic / Anemia Supplement', pregnancyCategory: 'A' },
+  { id: 'efda-gen-vitbcomplex', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-vitamins', name: 'Vitamin B-Complex', therapeuticClass: 'Neurotropic / Multivitamin', pregnancyCategory: 'A' },
+  { id: 'efda-gen-vitc', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-vitamins', name: 'Ascorbic Acid (Vitamin C)', therapeuticClass: 'Water-soluble Vitamin', pregnancyCategory: 'A' },
+  { id: 'efda-gen-saline', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-iv-fluids', name: 'Sodium Chloride 0.9% (Normal Saline)', therapeuticClass: 'Isotonic IV Solution', pregnancyCategory: 'A' },
+  { id: 'efda-gen-ringer', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-iv-fluids', name: 'Ringer Lactate Solution', therapeuticClass: 'Balanced Crystalloid IV Fluid', pregnancyCategory: 'A' },
+  { id: 'efda-gen-levonorgestrel', tenantId: EFDA_MASTER_TENANT_ID, categoryId: 'efda-cat-obgyn', name: 'Levonorgestrel', therapeuticClass: 'Emergency Contraceptive / Progestin', pregnancyCategory: 'X' },
 ];
 
 /**
@@ -1387,11 +1387,39 @@ export const efdaDefaultProducts: Product[] = [
   },
 ];
 
+export const efdaDefaultUnits: Unit[] = [
+  { id: 'u-tab', tenantId: EFDA_MASTER_TENANT_ID, name: 'Tablet', abbreviation: 'tab', isBase: true },
+  { id: 'u-cap', tenantId: EFDA_MASTER_TENANT_ID, name: 'Capsule', abbreviation: 'cap', isBase: true },
+  { id: 'u-pcs', tenantId: EFDA_MASTER_TENANT_ID, name: 'Pcs', abbreviation: 'pcs', isBase: true },
+  { id: 'u-strip', tenantId: EFDA_MASTER_TENANT_ID, name: 'Strip', abbreviation: 'str', isBase: false },
+  { id: 'u-box', tenantId: EFDA_MASTER_TENANT_ID, name: 'Box', abbreviation: 'bx', isBase: false },
+  { id: 'u-pack', tenantId: EFDA_MASTER_TENANT_ID, name: 'Pack', abbreviation: 'pk', isBase: true },
+  { id: 'u-btl', tenantId: EFDA_MASTER_TENANT_ID, name: 'Bottle', abbreviation: 'btl', isBase: true },
+  { id: 'u-vial', tenantId: EFDA_MASTER_TENANT_ID, name: 'Vial', abbreviation: 'vial', isBase: true },
+  { id: 'u-amp', tenantId: EFDA_MASTER_TENANT_ID, name: 'Ampoule', abbreviation: 'amp', isBase: true },
+  { id: 'u-tube', tenantId: EFDA_MASTER_TENANT_ID, name: 'Tube', abbreviation: 'tube', isBase: true },
+  { id: 'u-sach', tenantId: EFDA_MASTER_TENANT_ID, name: 'Sachet', abbreviation: 'sach', isBase: true },
+  { id: 'u-can', tenantId: EFDA_MASTER_TENANT_ID, name: 'Can', abbreviation: 'can', isBase: true },
+  { id: 'u-roll', tenantId: EFDA_MASTER_TENANT_ID, name: 'Roll', abbreviation: 'roll', isBase: true },
+  { id: 'u-syr', tenantId: EFDA_MASTER_TENANT_ID, name: 'Syringe', abbreviation: 'syr', isBase: true },
+  { id: 'u-drop', tenantId: EFDA_MASTER_TENANT_ID, name: 'Drop', abbreviation: 'drp', isBase: true },
+];
+
+export function mergeDefaultUnits(existingUnits: Unit[]): Unit[] {
+  const existingNames = new Set(existingUnits.map((u) => norm(u.name)));
+  const existingIds = new Set(existingUnits.map((u) => u.id));
+  const missing = efdaDefaultUnits.filter(
+    (u) => !existingIds.has(u.id) && !existingNames.has(norm(u.name))
+  );
+  return missing.length > 0 ? [...existingUnits, ...missing] : existingUnits;
+}
+
 const norm = (s?: string) => (s || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
 /**
  * Merges missing EFDA master categories, generics, and trade-name catalog items
  * into state loaded from localStorage without overwriting any existing tenant records.
+ * Also backfills categoryId onto previously stored generics using EFDA defaults.
  */
 export function mergeEfdaCatalogDefaults(
   existingCategories: Category[],
@@ -1412,9 +1440,18 @@ export function mergeEfdaCatalogDefaults(
     (c) => !catIds.has(c.id) && !catNames.has(norm(c.name))
   );
 
-  const genIds = new Set(existingGenerics.map((g) => g.id));
+  const efdaGenericCatById = new Map(efdaDefaultGenerics.map((g) => [g.id, g.categoryId]));
+  const efdaGenericCatByName = new Map(efdaDefaultGenerics.map((g) => [norm(g.name), g.categoryId]));
+
+  const backfilledGenerics = existingGenerics.map((g) => {
+    if (g.categoryId) return g;
+    const inferredCat = efdaGenericCatById.get(g.id) || efdaGenericCatByName.get(norm(g.name));
+    return inferredCat ? { ...g, categoryId: inferredCat } : g;
+  });
+
+  const genIds = new Set(backfilledGenerics.map((g) => g.id));
   const genNames = new Set(
-    existingGenerics
+    backfilledGenerics
       .filter((g) => g.tenantId === EFDA_MASTER_TENANT_ID || g.tenantId === 't-abyssinia')
       .map((g) => norm(g.name))
   );
@@ -1434,7 +1471,7 @@ export function mergeEfdaCatalogDefaults(
 
   return {
     categories: missingCats.length > 0 ? [...existingCategories, ...missingCats] : existingCategories,
-    generics: missingGens.length > 0 ? [...existingGenerics, ...missingGens] : existingGenerics,
+    generics: missingGens.length > 0 ? [...backfilledGenerics, ...missingGens] : backfilledGenerics,
     products: missingProds.length > 0 ? [...existingProducts, ...missingProds] : existingProducts,
   };
 }

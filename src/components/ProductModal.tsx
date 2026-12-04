@@ -1,8 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { X, Pill, Package, AlertCircle, Info, Sparkles, ShieldAlert } from 'lucide-react';
 import {
   Product, ProductType, Category, Generic, Manufacturer, Unit, StorageCondition
 } from '../types/pharmacy';
+import { EFDA_MASTER_TENANT_ID } from '../data/efdaCatalog';
+import { UnitSelect } from './UnitSelect';
 
 interface ProductModalProps {
   isOpen: boolean;
@@ -13,6 +15,8 @@ interface ProductModalProps {
   generics: Generic[];
   manufacturers: Manufacturer[];
   units: Unit[];
+  setUnits?: React.Dispatch<React.SetStateAction<Unit[]>>;
+  tenantId?: string;
   language: 'en' | 'am';
 }
 
@@ -25,6 +29,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   generics,
   manufacturers,
   units,
+  setUnits,
+  tenantId = 't-abyssinia',
   language,
 }) => {
   const [productType, setProductType] = useState<ProductType>('MEDICINE');
@@ -139,6 +145,31 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
   const selectedCategory = categories.find((c) => c.id === categoryId);
 
+  const visibleGenerics = useMemo(() => {
+    const map = new Map<string, Generic>();
+    [
+      ...generics.filter((g) => g.tenantId === EFDA_MASTER_TENANT_ID || !g.tenantId),
+      ...generics.filter((g) => g.tenantId === tenantId),
+    ].forEach((g) => {
+      const k = (g.name || '').trim().toLowerCase();
+      if (!k) return;
+      if (!map.has(k) || g.tenantId === tenantId) map.set(k, g);
+    });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [generics, tenantId]);
+
+  const categoryFilteredGenerics = useMemo(() => {
+    if (!selectedCategory) return visibleGenerics;
+    const catNameNorm = selectedCategory.name.trim().toLowerCase();
+    const matched = visibleGenerics.filter((g) => {
+      if (!g.categoryId) return false;
+      if (g.categoryId === selectedCategory.id) return true;
+      const gCat = categories.find((c) => c.id === g.categoryId);
+      return gCat ? gCat.name.trim().toLowerCase() === catNameNorm : false;
+    });
+    return matched.length > 0 ? matched : visibleGenerics;
+  }, [visibleGenerics, selectedCategory, categories]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!brandName.trim() || !categoryId) return;
@@ -244,11 +275,22 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 required
                 value={categoryId}
                 onChange={(e) => {
-                  setCategoryId(e.target.value);
-                  const cat = categories.find((c) => c.id === e.target.value);
+                  const newCatId = e.target.value;
+                  setCategoryId(newCatId);
+                  const cat = categories.find((c) => c.id === newCatId);
                   if (cat) {
                     if (cat.isMedicine && productType !== 'MEDICINE') setProductType('MEDICINE');
                     if (!cat.isMedicine && productType === 'MEDICINE') setProductType('GENERAL');
+                    const catNameNorm = cat.name.trim().toLowerCase();
+                    const matchingGens = visibleGenerics.filter((g) => {
+                      if (!g.categoryId) return false;
+                      if (g.categoryId === cat.id) return true;
+                      const gCat = categories.find((c2) => c2.id === g.categoryId);
+                      return gCat ? gCat.name.trim().toLowerCase() === catNameNorm : false;
+                    });
+                    if (matchingGens.length > 0 && !matchingGens.some((g) => g.id === genericId)) {
+                      setGenericId(matchingGens[0].id);
+                    }
                   }
                 }}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-medium text-slate-800 focus:ring-1 focus:ring-emerald-500"
@@ -326,7 +368,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     onChange={(e) => setGenericId(e.target.value)}
                     className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
                   >
-                    {generics.map((g) => (
+                    <option value="">-- Select INN Generic --</option>
+                    {categoryFilteredGenerics.map((g) => (
                       <option key={g.id} value={g.id}>
                         {g.name} ({g.therapeuticClass || 'Generic'})
                       </option>
@@ -519,16 +562,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className="font-semibold text-slate-700 mb-1 block">
-                  Base Unit (Smallest Dispensed) *
-                </label>
-                <input
-                  type="text"
+                <UnitSelect
+                  label="Base Unit (Smallest Dispensed)"
                   required
                   value={baseUnit}
-                  onChange={(e) => setBaseUnit(e.target.value)}
-                  placeholder="Tablet, Capsule, Piece, Can"
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-medium"
+                  onChange={setBaseUnit}
+                  units={units}
+                  setUnits={setUnits}
+                  tenantId={tenantId}
                 />
               </div>
 
@@ -536,22 +577,26 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 <label className="font-semibold text-slate-700 mb-1 block">
                   Secondary Unit (e.g. Strip)
                 </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={secondaryUnit}
-                    onChange={(e) => setSecondaryUnit(e.target.value)}
-                    placeholder="Strip"
-                    className="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-slate-300"
-                  />
-                  <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-start gap-2">
+                  <div className="flex-1 min-w-0">
+                    <UnitSelect
+                      value={secondaryUnit}
+                      onChange={setSecondaryUnit}
+                      units={units}
+                      setUnits={setUnits}
+                      tenantId={tenantId}
+                      allowBlank
+                      blankLabel="-- None --"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0 pt-0.5">
                     <span className="text-slate-400">=</span>
                     <input
                       type="number"
                       min="1"
                       value={secondaryRatio}
                       onChange={(e) => setSecondaryRatio(parseInt(e.target.value) || 1)}
-                      className="w-16 px-2 py-1.5 rounded-lg border border-slate-300 text-center font-bold"
+                      className="w-14 px-2 py-1.5 rounded-lg border border-slate-300 text-center font-bold"
                     />
                     <span className="text-slate-500 text-[10px]">{baseUnit}s</span>
                   </div>
@@ -562,22 +607,26 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 <label className="font-semibold text-slate-700 mb-1 block">
                   Tertiary Unit (e.g. Box / Carton)
                 </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={tertiaryUnit}
-                    onChange={(e) => setTertiaryUnit(e.target.value)}
-                    placeholder="Box"
-                    className="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-slate-300"
-                  />
-                  <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-start gap-2">
+                  <div className="flex-1 min-w-0">
+                    <UnitSelect
+                      value={tertiaryUnit}
+                      onChange={setTertiaryUnit}
+                      units={units}
+                      setUnits={setUnits}
+                      tenantId={tenantId}
+                      allowBlank
+                      blankLabel="-- None --"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0 pt-0.5">
                     <span className="text-slate-400">=</span>
                     <input
                       type="number"
                       min="1"
                       value={tertiaryRatio}
                       onChange={(e) => setTertiaryRatio(parseInt(e.target.value) || 1)}
-                      className="w-16 px-2 py-1.5 rounded-lg border border-slate-300 text-center font-bold"
+                      className="w-14 px-2 py-1.5 rounded-lg border border-slate-300 text-center font-bold"
                     />
                     <span className="text-slate-500 text-[10px]">{baseUnit}s</span>
                   </div>

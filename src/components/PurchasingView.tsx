@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   FileText, Plus, Truck, Warehouse, CheckCircle2,
   Calendar, ShieldAlert, AlertCircle, DollarSign, Clock, Search,
@@ -6,10 +6,13 @@ import {
   QrCode, Building2, ExternalLink, Printer, ScanLine, Layers, Trash2
 } from 'lucide-react';
 import {
-  PurchaseOrder, GRN, GRNItem, Supplier, Product, Batch, Generic,
+  PurchaseOrder, GRN, GRNItem, Supplier, Product, Batch, Generic, Manufacturer,
   StockBalance, StockMovement, Location, Category, RoleCode, AuditLog,
-  SupplierInvoice, SupplierPayment, SupplierInvoiceStatus, User
+  SupplierInvoice, SupplierPayment, SupplierInvoiceStatus, Unit, User
 } from '../types/pharmacy';
+import { EFDA_MASTER_TENANT_ID, efdaDefaultUnits } from '../data/efdaCatalog';
+import { syncCreateProduct } from '../utils/masterDataApi';
+import { UnitSelect } from './UnitSelect';
 import { validateBatchRequirements, sanitizePriceForRole } from '../utils/stockEngine';
 import { applyStoreMedicineBatchUpsert } from '../utils/storeInventoryEngine';
 import { StoreReceiptIntakeModal } from './StoreReceiptIntakeModal';
@@ -44,8 +47,13 @@ interface PurchasingViewProps {
   setSupplierInvoices?: React.Dispatch<React.SetStateAction<SupplierInvoice[]>>;
   stockMovements?: StockMovement[];
   setStockMovements?: React.Dispatch<React.SetStateAction<StockMovement[]>>;
+  units?: Unit[];
+  setUnits?: React.Dispatch<React.SetStateAction<Unit[]>>;
+  manufacturers?: Manufacturer[];
   onAddAuditLog?: (entry: AuditLog) => void;
 }
+
+const normText = (s?: string) => (s || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
 export const PurchasingView: React.FC<PurchasingViewProps> = ({
   purchaseOrders,
@@ -74,11 +82,93 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
   setSupplierInvoices,
   stockMovements = [],
   setStockMovements,
+  units = [],
+  setUnits,
+  manufacturers = [],
   onAddAuditLog,
 }) => {
   const tenantSuppliers = suppliers.filter((s) => s.tenantId === currentTenantId);
   const effectiveSuppliers = tenantSuppliers.length > 0 ? tenantSuppliers : suppliers;
-  const tenantProducts = products.filter((p) => p.tenantId === currentTenantId);
+
+  const visibleCategories = useMemo(() => {
+    const map = new Map<string, Category>();
+    [
+      ...categories.filter((c) => c.tenantId === EFDA_MASTER_TENANT_ID || !c.tenantId),
+      ...categories.filter((c) => c.tenantId === currentTenantId),
+    ].forEach((c) => {
+      const k = normText(c.name);
+      if (!k) return;
+      if (!map.has(k) || c.tenantId === currentTenantId) map.set(k, c);
+    });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [categories, currentTenantId]);
+
+  const visibleGenerics = useMemo(() => {
+    const map = new Map<string, Generic>();
+    [
+      ...generics.filter((g) => g.tenantId === EFDA_MASTER_TENANT_ID || !g.tenantId),
+      ...generics.filter((g) => g.tenantId === currentTenantId),
+    ].forEach((g) => {
+      const k = normText(g.name);
+      if (!k) return;
+      if (!map.has(k) || g.tenantId === currentTenantId) map.set(k, g);
+    });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [generics, currentTenantId]);
+
+  const tenantProducts = useMemo(() => {
+    const map = new Map<string, Product>();
+    [
+      ...products.filter((p) => p.tenantId === EFDA_MASTER_TENANT_ID || !p.tenantId),
+      ...products.filter((p) => p.tenantId === currentTenantId),
+    ].forEach((p) => {
+      const k = normText(p.brandName);
+      if (!k) return;
+      if (!map.has(k) || p.tenantId === currentTenantId) map.set(k, p);
+    });
+    return Array.from(map.values()).sort((a, b) => a.brandName.localeCompare(b.brandName));
+  }, [products, currentTenantId]);
+
+  const visibleManufacturers = useMemo(() => {
+    const map = new Map<string, Manufacturer>();
+    [
+      ...manufacturers.filter((m) => m.tenantId === EFDA_MASTER_TENANT_ID || !m.tenantId || m.tenantId === 't-abyssinia'),
+      ...manufacturers.filter((m) => m.tenantId === currentTenantId),
+    ].forEach((m) => {
+      const k = normText(m.name);
+      if (!k) return;
+      if (!map.has(k) || m.tenantId === currentTenantId) map.set(k, m);
+    });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [manufacturers, currentTenantId]);
+
+  const effectiveUnits = useMemo(() => {
+    const source = units.length > 0 ? units : efdaDefaultUnits;
+    const map = new Map<string, Unit>();
+    source.forEach((u) => {
+      const k = normText(u.name);
+      if (!k) return;
+      if (!map.has(k) || u.tenantId === currentTenantId) map.set(k, u);
+    });
+    return Array.from(map.values());
+  }, [units, currentTenantId]);
+
+  const catMatches = (catIdA?: string, catIdB?: string): boolean => {
+    if (!catIdA || !catIdB) return false;
+    if (catIdA === catIdB) return true;
+    const a = categories.find((c) => c.id === catIdA);
+    const b = categories.find((c) => c.id === catIdB);
+    return !!(a && b && normText(a.name) === normText(b.name));
+  };
+
+  const genMatches = (genIdA?: string, genIdB?: string): boolean => {
+    if (!genIdA || !genIdB) return false;
+    if (genIdA === genIdB) return true;
+    const a = generics.find((g) => g.id === genIdA);
+    const b = generics.find((g) => g.id === genIdB);
+    return !!(a && b && normText(a.name) === normText(b.name));
+  };
+
   const tenantGrns = grns.filter((g) => g.tenantId === currentTenantId);
   const tenantPos = purchaseOrders.filter((po) => po.tenantId === currentTenantId);
   const tenantInvoices = supplierInvoices.filter((inv) => inv.tenantId === currentTenantId);
@@ -99,6 +189,8 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
 
   interface GrnDraftItem {
     id: string;
+    filterCategoryId: string;
+    filterGenericId: string;
     productId: string;
     batchNumber: string;
     manufactureDate: string;
@@ -106,14 +198,20 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
     quantityReceived: number;
     unitCost: number;
     unitSellingPrice: number;
+    showNewBrandForm?: boolean;
+    newBrandName?: string;
+    newBrandManufacturerId?: string;
+    newBrandUnit?: string;
   }
 
   const createDefaultGrnLine = (override?: Partial<GrnDraftItem>): GrnDraftItem => {
     const defaultProdId = override?.productId || tenantProducts[0]?.id || products[0]?.id || '';
-    const defaultProd = products.find((p) => p.id === defaultProdId);
+    const defaultProd = products.find((p) => p.id === defaultProdId) || tenantProducts.find((p) => p.id === defaultProdId);
     const estCost = override?.unitCost ?? 4.5;
     return {
       id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      filterCategoryId: override?.filterCategoryId ?? '',
+      filterGenericId: override?.filterGenericId ?? '',
       productId: defaultProdId,
       batchNumber: override?.batchNumber ?? '',
       manufactureDate: override?.manufactureDate ?? '2024-06-01',
@@ -121,6 +219,10 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
       quantityReceived: override?.quantityReceived ?? 100,
       unitCost: estCost,
       unitSellingPrice: override?.unitSellingPrice ?? (defaultProd?.standardSellingPrice || Number((estCost * 1.5).toFixed(2))),
+      showNewBrandForm: false,
+      newBrandName: '',
+      newBrandManufacturerId: '',
+      newBrandUnit: defaultProd?.baseUnit || 'Tablet',
     };
   };
 
@@ -209,6 +311,71 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
 
   const handleRemoveGrnLine = (lineId: string) => {
     setGrnItems((prev) => (prev.length > 1 ? prev.filter((item) => item.id !== lineId) : prev));
+  };
+
+  const handleSaveInlineGrnBrand = (line: GrnDraftItem) => {
+    const cleanBrand = (line.newBrandName || '').trim().replace(/\s+/g, ' ');
+    if (!cleanBrand) {
+      setGrnError('Please enter the new Brand / Trade Name before saving.');
+      return;
+    }
+
+    const cat =
+      visibleCategories.find((c) => c.id === line.filterCategoryId) ||
+      visibleCategories.find((c) => c.isMedicine) ||
+      visibleCategories[0];
+    const resolvedType = cat?.isMedicine === false ? 'GENERAL' : 'MEDICINE';
+    const chosenGen =
+      resolvedType === 'MEDICINE' && line.filterGenericId
+        ? visibleGenerics.find((g) => g.id === line.filterGenericId)
+        : undefined;
+
+    if (resolvedType === 'MEDICINE' && !chosenGen) {
+      setGrnError('Please select an INN Generic Name in the dropdown before adding a Medicine Trade Name.');
+      return;
+    }
+
+    const existing = tenantProducts.find((p) => normText(p.brandName) === normText(cleanBrand));
+    if (existing) {
+      handleUpdateGrnLine(line.id, {
+        productId: existing.id,
+        showNewBrandForm: false,
+        newBrandName: '',
+      });
+      setGrnError(null);
+      return;
+    }
+
+    const newProd: Product = {
+      id: `prod-${Date.now()}`,
+      tenantId: currentTenantId,
+      productType: resolvedType,
+      categoryId: cat?.id || 'cat-antibiotics',
+      brandName: cleanBrand,
+      genericId: resolvedType === 'MEDICINE' ? chosenGen?.id : undefined,
+      manufacturerId: line.newBrandManufacturerId || undefined,
+      dosageForm: resolvedType === 'MEDICINE' ? 'Tablet' : 'Item',
+      baseUnit: (line.newBrandUnit || '').trim() || (resolvedType === 'MEDICINE' ? 'Tablet' : 'Pcs'),
+      standardSellingPrice: Number(line.unitSellingPrice) || 0,
+      prescriptionRequired: resolvedType === 'MEDICINE',
+      isControlled: false,
+      isVatExempt: resolvedType === 'MEDICINE',
+      reorderLevel: resolvedType === 'MEDICINE' ? 50 : 15,
+      reorderQuantity: resolvedType === 'MEDICINE' ? 200 : 50,
+      isActive: true,
+    };
+
+    if (setProducts) {
+      setProducts((prev) => [newProd, ...prev]);
+    }
+    syncCreateProduct(newProd);
+    handleUpdateGrnLine(line.id, {
+      productId: newProd.id,
+      showNewBrandForm: false,
+      newBrandName: '',
+      newBrandManufacturerId: '',
+    });
+    setGrnError(null);
   };
 
   // ------------------------------------------------------------------
@@ -308,6 +475,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
         return {
           genericName: generic?.name || product.brandName,
           brandName: product.brandName,
+          matchedProductId: product.id,
           strength: product.strength,
           dosageForm: product.dosageForm,
           categoryId: product.categoryId,
@@ -1374,9 +1542,36 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
 
                 <div className="space-y-3">
                   {grnItems.map((line, idx) => {
-                    const lineProduct = products.find((p) => p.id === line.productId);
+                    const selectedCatObj = line.filterCategoryId
+                      ? visibleCategories.find((c) => c.id === line.filterCategoryId)
+                      : undefined;
+                    const isNonMedFilter = selectedCatObj?.isMedicine === false;
+
+                    const filteredGenericsForLine = line.filterCategoryId
+                      ? (() => {
+                          const linked = visibleGenerics.filter(
+                            (g) => g.categoryId && catMatches(g.categoryId, line.filterCategoryId)
+                          );
+                          return linked.length > 0 ? linked : visibleGenerics;
+                        })()
+                      : visibleGenerics;
+
+                    const filteredProductsForLine = tenantProducts.filter((p) => {
+                      if (line.filterCategoryId && !catMatches(p.categoryId, line.filterCategoryId)) {
+                        return false;
+                      }
+                      if (!isNonMedFilter && line.filterGenericId) {
+                        return p.genericId ? genMatches(p.genericId, line.filterGenericId) : false;
+                      }
+                      return true;
+                    });
+
+                    const lineProduct =
+                      products.find((p) => p.id === line.productId) ||
+                      tenantProducts.find((p) => p.id === line.productId);
                     const lineCategory = lineProduct
-                      ? categories.find((c) => c.id === lineProduct.categoryId)
+                      ? categories.find((c) => c.id === lineProduct.categoryId) ||
+                        visibleCategories.find((c) => catMatches(c.id, lineProduct.categoryId))
                       : undefined;
                     const normBatch = line.batchNumber.trim().replace(/\s+/g, '').toUpperCase();
                     const matchedBatch =
@@ -1410,7 +1605,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
                             </span>
                             {lineProduct && (
                               <span className="font-semibold text-slate-700 text-[11px]">
-                                {lineProduct.brandName}
+                                {lineProduct.brandName} ({lineProduct.baseUnit})
                               </span>
                             )}
                           </div>
@@ -1432,25 +1627,172 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
                           </div>
                         </div>
 
-                        <div>
-                          <label className="font-semibold text-slate-700 mb-1 block">
-                            Product / Pharmaceutical (Generic &rarr; Brand) *
-                          </label>
-                          <select
-                            value={line.productId}
-                            onChange={(e) => handleUpdateGrnLine(line.id, { productId: e.target.value })}
-                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900"
-                          >
-                            {tenantProducts.map((p) => {
-                              const g = generics.find((gen) => gen.id === p.genericId);
-                              return (
-                                <option key={p.id} value={p.id}>
-                                  {g ? `${g.name} → ` : ''}{p.brandName} ({p.dosageForm || 'Item'}) — {p.baseUnit}
+                        {/* Cascading Category -> INN Generic -> Brand / Trade Name */}
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                          <div>
+                            <label className="font-semibold text-slate-700 mb-1 block">Filter by Category</label>
+                            <select
+                              value={line.filterCategoryId}
+                              onChange={(e) => {
+                                const nextCatId = e.target.value;
+                                const nextCatObj = visibleCategories.find((c) => c.id === nextCatId);
+                                const nextGenericId =
+                                  nextCatObj?.isMedicine === false ? '' : line.filterGenericId;
+                                const matchingProds = tenantProducts.filter((p) => {
+                                  if (nextCatId && !catMatches(p.categoryId, nextCatId)) return false;
+                                  if (nextCatObj?.isMedicine !== false && nextGenericId) {
+                                    return p.genericId ? genMatches(p.genericId, nextGenericId) : false;
+                                  }
+                                  return true;
+                                });
+                                handleUpdateGrnLine(line.id, {
+                                  filterCategoryId: nextCatId,
+                                  filterGenericId: nextGenericId,
+                                  productId: matchingProds[0]?.id || '',
+                                  newBrandUnit: nextCatObj?.isMedicine === false ? 'Pcs' : 'Tablet',
+                                });
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium"
+                            >
+                              <option value="">All Categories (Medicine &amp; Non-Medicine)</option>
+                              {visibleCategories.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name} ({c.isMedicine ? 'Medicine' : 'Non-Med'})
                                 </option>
-                              );
-                            })}
-                          </select>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="font-semibold text-slate-700 mb-1 block">Filter by INN Generic</label>
+                            <select
+                              disabled={isNonMedFilter}
+                              value={line.filterGenericId}
+                              onChange={(e) => {
+                                const nextGenId = e.target.value;
+                                const matchingProds = tenantProducts.filter((p) => {
+                                  if (line.filterCategoryId && !catMatches(p.categoryId, line.filterCategoryId)) {
+                                    return false;
+                                  }
+                                  if (nextGenId) {
+                                    return p.genericId ? genMatches(p.genericId, nextGenId) : false;
+                                  }
+                                  return true;
+                                });
+                                handleUpdateGrnLine(line.id, {
+                                  filterGenericId: nextGenId,
+                                  productId: matchingProds[0]?.id || '',
+                                });
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium disabled:bg-slate-100 disabled:text-slate-400"
+                            >
+                              <option value="">
+                                {isNonMedFilter ? 'N/A (Non-Medicine Category)' : 'All INN Generics'}
+                              </option>
+                              {!isNonMedFilter &&
+                                filteredGenericsForLine.map((g) => (
+                                  <option key={g.id} value={g.id}>
+                                    {g.name}
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="font-semibold text-slate-700">Brand / Trade Name *</label>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateGrnLine(line.id, {
+                                    showNewBrandForm: !line.showNewBrandForm,
+                                    newBrandUnit: line.newBrandUnit || (isNonMedFilter ? 'Pcs' : 'Tablet'),
+                                  })
+                                }
+                                className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                              >
+                                {line.showNewBrandForm ? 'Close' : '+ New Trade Name'}
+                              </button>
+                            </div>
+                            <select
+                              required
+                              value={line.productId}
+                              onChange={(e) => handleUpdateGrnLine(line.id, { productId: e.target.value })}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900 text-xs"
+                            >
+                              <option value="">
+                                {filteredProductsForLine.length === 0
+                                  ? '-- No registered trade name (click + New Trade Name) --'
+                                  : `-- Select Trade Name (${filteredProductsForLine.length}) --`}
+                              </option>
+                              {filteredProductsForLine.map((p) => {
+                                const g = generics.find((gen) => gen.id === p.genericId);
+                                return (
+                                  <option key={p.id} value={p.id}>
+                                    {p.brandName}{g ? ` (${g.name})` : ''} — {p.baseUnit}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
                         </div>
+
+                        {line.showNewBrandForm && (
+                          <div className="p-3 rounded-xl bg-violet-50 border border-violet-300 space-y-2">
+                            <div className="font-bold text-[11px] text-violet-950 flex items-center justify-between">
+                              <span>Quick Register New Trade Name into Catalog</span>
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateGrnLine(line.id, { showNewBrandForm: false })}
+                                className="text-slate-500 hover:text-slate-800 cursor-pointer"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <input
+                                type="text"
+                                value={line.newBrandName || ''}
+                                onChange={(e) =>
+                                  handleUpdateGrnLine(line.id, { newBrandName: e.target.value })
+                                }
+                                placeholder="Brand / Trade Name *"
+                                className="px-2.5 py-1.5 rounded-lg border border-violet-300 bg-white text-xs font-semibold"
+                              />
+                              <select
+                                value={line.newBrandManufacturerId || ''}
+                                onChange={(e) =>
+                                  handleUpdateGrnLine(line.id, { newBrandManufacturerId: e.target.value })
+                                }
+                                className="px-2.5 py-1.5 rounded-lg border border-violet-200 bg-white text-xs"
+                              >
+                                <option value="">-- Manufacturer (Optional) --</option>
+                                {visibleManufacturers.map((m) => (
+                                  <option key={m.id} value={m.id}>{m.name}</option>
+                                ))}
+                              </select>
+                              <div className="flex items-center gap-1.5">
+                                <div className="flex-1">
+                                  <UnitSelect
+                                    compact
+                                    value={line.newBrandUnit || 'Tablet'}
+                                    onChange={(u) => handleUpdateGrnLine(line.id, { newBrandUnit: u })}
+                                    units={effectiveUnits}
+                                    setUnits={setUnits}
+                                    tenantId={currentTenantId}
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveInlineGrnBrand(line)}
+                                  className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white font-bold text-[11px] shrink-0 cursor-pointer"
+                                >
+                                  Save
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
 
                         {lineProduct && normBatch && (
                           <div
@@ -1771,6 +2113,9 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({
           stockBalances={stockBalances}
           setStockBalances={setStockBalances}
           suppliers={effectiveSuppliers}
+          units={effectiveUnits}
+          setUnits={setUnits}
+          manufacturers={visibleManufacturers}
           setStockMovements={setStockMovements}
           onAddAuditLog={onAddAuditLog}
           currentUser={currentUser}

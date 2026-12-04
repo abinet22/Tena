@@ -10,7 +10,7 @@ import {
 import {
   StockBalance, Product, Batch, Location, TransferOrder,
   StockAdjustment, StockWriteOff, RoleCode, Category, AuditLog, User,
-  StockMovement, Generic, Supplier
+  StockMovement, Generic, Supplier, Unit, Manufacturer
 } from '../types/pharmacy';
 import { sanitizePriceForRole, formatBaseQuantityInUnits } from '../utils/stockEngine';
 import { formatDualDate } from '../utils/ethiopianCalendar';
@@ -28,6 +28,9 @@ interface InventoryTransfersViewProps {
   generics?: Generic[];
   setGenerics?: React.Dispatch<React.SetStateAction<Generic[]>>;
   suppliers?: Supplier[];
+  units?: Unit[];
+  setUnits?: React.Dispatch<React.SetStateAction<Unit[]>>;
+  manufacturers?: Manufacturer[];
   locations: Location[];
   accessibleLocations?: Location[];
   currentLocation?: Location;
@@ -55,6 +58,9 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
   generics = [],
   setGenerics,
   suppliers = [],
+  units = [],
+  setUnits,
+  manufacturers = [],
   locations,
   accessibleLocations,
   currentLocation,
@@ -2181,6 +2187,9 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
           stockBalances={stockBalances}
           setStockBalances={setStockBalances}
           suppliers={suppliers}
+          units={units}
+          setUnits={setUnits}
+          manufacturers={manufacturers}
           setStockMovements={setStockMovements}
           onAddAuditLog={onAddAuditLog}
           currentUser={currentUser}

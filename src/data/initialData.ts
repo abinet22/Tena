@@ -533,6 +533,7 @@ export const initialGenerics: Generic[] = [
   {
     id: 'gen-amox',
     tenantId: 't-abyssinia',
+    categoryId: 'cat-antibiotics',
     name: 'Amoxicillin Trihydrate',
     therapeuticClass: 'Beta-lactam Antibiotic',
     pregnancyCategory: 'B',
@@ -541,6 +542,7 @@ export const initialGenerics: Generic[] = [
   {
     id: 'gen-para',
     tenantId: 't-abyssinia',
+    categoryId: 'cat-analgesics',
     name: 'Paracetamol (Acetaminophen)',
     therapeuticClass: 'Analgesic / Antipyretic',
     pregnancyCategory: 'B',
@@ -549,6 +551,7 @@ export const initialGenerics: Generic[] = [
   {
     id: 'gen-tram',
     tenantId: 't-abyssinia',
+    categoryId: 'cat-controlled',
     name: 'Tramadol Hydrochloride',
     therapeuticClass: 'Centrally-acting Opioid Analgesic',
     pregnancyCategory: 'C',
@@ -557,6 +560,7 @@ export const initialGenerics: Generic[] = [
   {
     id: 'gen-art',
     tenantId: 't-abyssinia',
+    categoryId: 'efda-cat-antiparasitic',
     name: 'Artemether + Lumefantrine',
     therapeuticClass: 'Antimalarial (ACT)',
     pregnancyCategory: 'C',
@@ -565,6 +569,7 @@ export const initialGenerics: Generic[] = [
   {
     id: 'gen-metf',
     tenantId: 't-abyssinia',
+    categoryId: 'efda-cat-antidiabetics',
     name: 'Metformin Hydrochloride',
     therapeuticClass: 'Biguanide Antidiabetic',
     pregnancyCategory: 'B',
@@ -573,6 +578,7 @@ export const initialGenerics: Generic[] = [
   {
     id: 'gen-amlod',
     tenantId: 't-abyssinia',
+    categoryId: 'cat-cvs',
     name: 'Amlodipine Besylate',
     therapeuticClass: 'Calcium Channel Blocker',
     pregnancyCategory: 'C',
@@ -657,14 +663,21 @@ export const initialSuppliers: Supplier[] = [
 ];
 
 export const initialUnits: Unit[] = [
-  { id: 'u-box', tenantId: 't-abyssinia', name: 'Box', abbreviation: 'bx', isBase: false },
-  { id: 'u-strip', tenantId: 't-abyssinia', name: 'Strip', abbreviation: 'str', isBase: false },
-  { id: 'u-tab', tenantId: 't-abyssinia', name: 'Tablet', abbreviation: 'tab', isBase: true },
-  { id: 'u-cap', tenantId: 't-abyssinia', name: 'Capsule', abbreviation: 'cap', isBase: true },
-  { id: 'u-can', tenantId: 't-abyssinia', name: 'Can', abbreviation: 'can', isBase: true },
-  { id: 'u-pack', tenantId: 't-abyssinia', name: 'Pack', abbreviation: 'pk', isBase: true },
-  { id: 'u-piece', tenantId: 't-abyssinia', name: 'Piece', abbreviation: 'pcs', isBase: true },
-  { id: 'u-btl', tenantId: 't-abyssinia', name: 'Bottle', abbreviation: 'btl', isBase: true },
+  { id: 'u-tab', tenantId: 'EFDA_MASTER', name: 'Tablet', abbreviation: 'tab', isBase: true },
+  { id: 'u-cap', tenantId: 'EFDA_MASTER', name: 'Capsule', abbreviation: 'cap', isBase: true },
+  { id: 'u-pcs', tenantId: 'EFDA_MASTER', name: 'Pcs', abbreviation: 'pcs', isBase: true },
+  { id: 'u-strip', tenantId: 'EFDA_MASTER', name: 'Strip', abbreviation: 'str', isBase: false },
+  { id: 'u-box', tenantId: 'EFDA_MASTER', name: 'Box', abbreviation: 'bx', isBase: false },
+  { id: 'u-pack', tenantId: 'EFDA_MASTER', name: 'Pack', abbreviation: 'pk', isBase: true },
+  { id: 'u-btl', tenantId: 'EFDA_MASTER', name: 'Bottle', abbreviation: 'btl', isBase: true },
+  { id: 'u-vial', tenantId: 'EFDA_MASTER', name: 'Vial', abbreviation: 'vial', isBase: true },
+  { id: 'u-amp', tenantId: 'EFDA_MASTER', name: 'Ampoule', abbreviation: 'amp', isBase: true },
+  { id: 'u-tube', tenantId: 'EFDA_MASTER', name: 'Tube', abbreviation: 'tube', isBase: true },
+  { id: 'u-sach', tenantId: 'EFDA_MASTER', name: 'Sachet', abbreviation: 'sach', isBase: true },
+  { id: 'u-can', tenantId: 'EFDA_MASTER', name: 'Can', abbreviation: 'can', isBase: true },
+  { id: 'u-roll', tenantId: 'EFDA_MASTER', name: 'Roll', abbreviation: 'roll', isBase: true },
+  { id: 'u-syr', tenantId: 'EFDA_MASTER', name: 'Syringe', abbreviation: 'syr', isBase: true },
+  { id: 'u-drop', tenantId: 'EFDA_MASTER', name: 'Drop', abbreviation: 'drp', isBase: true },
 ];
 
 export const initialProducts: Product[] = [

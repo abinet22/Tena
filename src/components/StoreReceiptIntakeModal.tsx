@@ -25,20 +25,28 @@ import {
   Category,
   Generic,
   Location,
+  Manufacturer,
   Product,
   ProductType,
   RoleCode,
   StockBalance,
   StockMovement,
   Supplier,
+  Unit,
   User,
 } from '../types/pharmacy';
-import { EFDA_MASTER_TENANT_ID } from '../data/efdaCatalog';
+import { EFDA_MASTER_TENANT_ID, efdaDefaultUnits } from '../data/efdaCatalog';
 import {
   applyStoreMedicineBatchUpsert,
   StoreIntakeLineInput,
 } from '../utils/storeInventoryEngine';
+import {
+  syncCreateCategory,
+  syncCreateGeneric,
+  syncCreateProduct,
+} from '../utils/masterDataApi';
 import { SearchableCreatableSelect, ComboboxOption } from './SearchableCreatableSelect';
+import { UnitSelect } from './UnitSelect';
 
 interface StoreReceiptIntakeModalProps {
   isOpen: boolean;
@@ -71,6 +79,9 @@ interface StoreReceiptIntakeModalProps {
   stockBalances: StockBalance[];
   setStockBalances: React.Dispatch<React.SetStateAction<StockBalance[]>>;
   suppliers?: Supplier[];
+  units?: Unit[];
+  setUnits?: React.Dispatch<React.SetStateAction<Unit[]>>;
+  manufacturers?: Manufacturer[];
   setStockMovements?: React.Dispatch<React.SetStateAction<StockMovement[]>>;
   onAddAuditLog?: (entry: AuditLog) => void;
   currentUser?: User | null;
@@ -81,12 +92,15 @@ interface StoreReceiptIntakeModalProps {
 interface OcrReviewRow extends StoreIntakeLineInput {
   rowId: string;
   approved: boolean;
+  confirmed: boolean;
   ocrOriginalBrand: string;
   ocrOriginalGeneric: string;
   rawExpiryText?: string;
   ocrBatchMissing?: boolean;
   ocrExpiryMissing?: boolean;
   matchConfidence?: 'EXACT' | 'FUZZY' | 'UNMATCHED';
+  suggestedProductId?: string;
+  suggestedBrandName?: string;
 }
 
 const normalize = (s?: string) => (s || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -275,6 +289,9 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
   stockBalances,
   setStockBalances,
   suppliers = [],
+  units = [],
+  setUnits,
+  manufacturers = [],
   setStockMovements,
   onAddAuditLog,
   currentUser,
@@ -343,6 +360,46 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
   const genericById = useMemo(() => new Map(generics.map((g) => [g.id, g])), [generics]);
   const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
 
+  const effectiveUnits = useMemo(() => {
+    const source = units.length > 0 ? units : efdaDefaultUnits;
+    const map = new Map<string, Unit>();
+    source.forEach((u) => {
+      const k = normalize(u.name);
+      if (!k) return;
+      if (!map.has(k) || u.tenantId === tenantId) map.set(k, u);
+    });
+    return Array.from(map.values());
+  }, [units, tenantId]);
+
+  const visibleManufacturers = useMemo(() => {
+    const map = new Map<string, Manufacturer>();
+    [
+      ...manufacturers.filter((m) => m.tenantId === EFDA_MASTER_TENANT_ID || !m.tenantId || m.tenantId === 't-abyssinia'),
+      ...manufacturers.filter((m) => m.tenantId === tenantId),
+    ].forEach((m) => {
+      const k = normalize(m.name);
+      if (!k) return;
+      if (!map.has(k) || m.tenantId === tenantId) map.set(k, m);
+    });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [manufacturers, tenantId]);
+
+  const categoriesMatch = (catIdA?: string, catIdB?: string): boolean => {
+    if (!catIdA || !catIdB) return false;
+    if (catIdA === catIdB) return true;
+    const a = categoryById.get(catIdA);
+    const b = categoryById.get(catIdB);
+    return !!(a && b && normalize(a.name) === normalize(b.name));
+  };
+
+  const genericsMatch = (genIdA?: string, genIdB?: string): boolean => {
+    if (!genIdA || !genIdB) return false;
+    if (genIdA === genIdB) return true;
+    const a = genericById.get(genIdA);
+    const b = genericById.get(genIdB);
+    return !!(a && b && normalize(a.name) === normalize(b.name));
+  };
+
   const [mode, setMode] = useState<'MANUAL' | 'OCR'>(initialTab);
   const [targetStoreId, setTargetStoreId] = useState<string>(fallbackLocs[0]?.id || '');
   const [supplierId, setSupplierId] = useState<string>(suppliers[0]?.id || '');
@@ -367,7 +424,7 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
   const [sellingPrice, setSellingPrice] = useState<number>(7.0);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Inline creation mini-forms inside Manual tab
+  // Inline creation mini-forms inside Manual tab & OCR row registration modal
   const [inlineNewCategory, setInlineNewCategory] = useState<{
     name: string;
     isMedicine: boolean;
@@ -377,7 +434,20 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
 
   const [inlineNewGeneric, setInlineNewGeneric] = useState<{
     name: string;
+    categoryId: string;
     therapeuticClass: string;
+  } | null>(null);
+
+  const [inlineNewTradeName, setInlineNewTradeName] = useState<{
+    targetOcrRowIndex: number | null;
+    brandName: string;
+    categoryId: string;
+    genericId: string;
+    manufacturerId: string;
+    baseUnit: string;
+    strength: string;
+    dosageForm: string;
+    sellingPrice: number;
   } | null>(null);
 
   // OCR state
@@ -404,6 +474,7 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
     setOcrError(null);
     setInlineNewCategory(null);
     setInlineNewGeneric(null);
+    setInlineNewTradeName(null);
 
     const defaultMedCat = visibleCategories.find((c) => c.isMedicine) || visibleCategories[0];
     const defaultGenCat = visibleCategories.find((c) => !c.isMedicine) || visibleCategories[0];
@@ -465,71 +536,108 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
       }));
   }, [visibleCategories, productType]);
 
-  // Combobox Options: Generics (INN)
-  const genericOptions: ComboboxOption[] = useMemo(() => {
-    return visibleGenerics.map((g) => ({
-      id: g.id,
-      label: g.name,
-      sublabel: g.therapeuticClass || 'EFDA Registered INN',
-      badge: g.tenantId === tenantId ? 'Pharmacy' : 'EFDA',
-      badgeColor: g.tenantId === tenantId ? 'bg-sky-100 text-sky-800' : 'bg-emerald-100 text-emerald-800',
-      searchText: `${g.therapeuticClass || ''} ${g.description || ''}`,
-    }));
-  }, [visibleGenerics, tenantId]);
+  // Category-filtered Generics for Manual tab
+  const categoryFilteredGenerics = useMemo(() => {
+    if (!categoryId) return visibleGenerics;
+    const linked = visibleGenerics.filter((g) => g.categoryId && categoriesMatch(g.categoryId, categoryId));
+    return linked.length > 0 ? linked : visibleGenerics;
+  }, [visibleGenerics, categoryId, categoryById]);
 
-  // Combobox Options: Registered Trade Names (combined with Generic & Strength)
+  const genericCategoryFilterCount = useMemo(() => {
+    if (!categoryId) return 0;
+    return visibleGenerics.filter((g) => g.categoryId && categoriesMatch(g.categoryId, categoryId)).length;
+  }, [visibleGenerics, categoryId, categoryById]);
+
+  // Combobox Options: Generics (INN) filtered by Category
+  const genericOptions: ComboboxOption[] = useMemo(() => {
+    return categoryFilteredGenerics.map((g) => {
+      const cat = g.categoryId ? categoryById.get(g.categoryId) : undefined;
+      return {
+        id: g.id,
+        label: g.name,
+        sublabel: `${cat ? `${cat.name} • ` : ''}${g.therapeuticClass || 'EFDA Registered INN'}`,
+        badge: g.tenantId === tenantId ? 'Pharmacy' : 'EFDA',
+        badgeColor: g.tenantId === tenantId ? 'bg-sky-100 text-sky-800' : 'bg-emerald-100 text-emerald-800',
+        searchText: `${g.therapeuticClass || ''} ${g.description || ''} ${cat?.name || ''}`,
+      };
+    });
+  }, [categoryFilteredGenerics, categoryById, tenantId]);
+
+  // Unfiltered Generics options (for OCR table)
+  const allGenericOptions: ComboboxOption[] = useMemo(() => {
+    return visibleGenerics.map((g) => {
+      const cat = g.categoryId ? categoryById.get(g.categoryId) : undefined;
+      return {
+        id: g.id,
+        label: g.name,
+        sublabel: `${cat ? `${cat.name} • ` : ''}${g.therapeuticClass || 'EFDA Registered INN'}`,
+        badge: g.tenantId === tenantId ? 'Pharmacy' : 'EFDA',
+        badgeColor: g.tenantId === tenantId ? 'bg-sky-100 text-sky-800' : 'bg-emerald-100 text-emerald-800',
+        searchText: `${g.therapeuticClass || ''} ${g.description || ''} ${cat?.name || ''}`,
+      };
+    });
+  }, [visibleGenerics, categoryById, tenantId]);
+
+  const formatProductOption = (p: Product): ComboboxOption => {
+    const gen = p.genericId ? genericById.get(p.genericId) : undefined;
+    const cat = categoryById.get(p.categoryId);
+    const isOwn = p.tenantId === tenantId;
+    return {
+      id: p.id,
+      label: p.brandName,
+      sublabel:
+        p.productType === 'MEDICINE'
+          ? `${gen?.name || 'Medicine'} • ${p.strength || ''} ${p.dosageForm || ''} (${p.baseUnit})`.replace(/\s+/g, ' ').trim()
+          : `${cat?.name || 'Non-Medicine'} • ${p.variantSize || p.dosageForm || p.baseUnit}`,
+      badge: isOwn ? 'Registered' : p.productType === 'GENERAL' ? 'Non-Med' : 'EFDA Trade',
+      badgeColor: isOwn
+        ? 'bg-sky-100 text-sky-800'
+        : p.productType === 'GENERAL'
+        ? 'bg-amber-100 text-amber-800'
+        : 'bg-emerald-100 text-emerald-800',
+      searchText: `${gen?.name || ''} ${p.strength || ''} ${p.dosageForm || ''} ${cat?.name || ''} ${p.efdaRegistrationNo || ''} ${p.barcode || ''}`,
+    };
+  };
+
+  // Manual Tab: Cascading filtered Trade Name options (Category + Generic + ProductType)
   const tradeNameOptions: ComboboxOption[] = useMemo(() => {
     const selectedGenNorm = normalize(genericName);
     const filtered = visibleProducts.filter((p) => {
-      if (productType === 'GENERAL' && p.productType !== 'GENERAL') return true; // allow search across all, prioritized below
+      if (p.productType !== productType) return false;
+      if (productType === 'MEDICINE' && (selectedGenericId || selectedGenNorm)) {
+        const pGen = p.genericId ? genericById.get(p.genericId) : undefined;
+        const matchesGen =
+          (selectedGenericId && p.genericId && genericsMatch(p.genericId, selectedGenericId)) ||
+          (selectedGenNorm && pGen && normalize(pGen.name) === selectedGenNorm);
+        return Boolean(matchesGen);
+      }
+      if (categoryId) {
+        return categoriesMatch(p.categoryId, categoryId);
+      }
       return true;
     });
 
     const sorted = [...filtered].sort((a, b) => {
-      const aGen = a.genericId ? genericById.get(a.genericId) : undefined;
-      const bGen = b.genericId ? genericById.get(b.genericId) : undefined;
-
-      // 1) Prioritize matching selected generic
-      if (selectedGenNorm) {
-        const aMatchesGen = aGen ? normalize(aGen.name) === selectedGenNorm : false;
-        const bMatchesGen = bGen ? normalize(bGen.name) === selectedGenNorm : false;
-        if (aMatchesGen !== bMatchesGen) return aMatchesGen ? -1 : 1;
-      }
-
-      // 2) Prioritize matching productType
-      const aTypeMatch = a.productType === productType;
-      const bTypeMatch = b.productType === productType;
-      if (aTypeMatch !== bTypeMatch) return aTypeMatch ? -1 : 1;
-
-      // 3) Prioritize tenant's own catalog items
       const aOwn = a.tenantId === tenantId;
       const bOwn = b.tenantId === tenantId;
       if (aOwn !== bOwn) return aOwn ? -1 : 1;
-
       return a.brandName.localeCompare(b.brandName);
     });
 
-    return sorted.map((p) => {
-      const gen = p.genericId ? genericById.get(p.genericId) : undefined;
-      const cat = categoryById.get(p.categoryId);
-      const isOwn = p.tenantId === tenantId;
-      return {
-        id: p.id,
-        label: p.brandName,
-        sublabel:
-          p.productType === 'MEDICINE'
-            ? `${gen?.name || 'Medicine'} • ${p.strength || ''} ${p.dosageForm || ''} (${p.baseUnit})`.replace(/\s+/g, ' ').trim()
-            : `${cat?.name || 'General Item'} • ${p.variantSize || p.dosageForm || p.baseUnit}`,
-        badge: isOwn ? 'In Store' : p.productType === 'GENERAL' ? 'General' : 'EFDA Trade',
-        badgeColor: isOwn
-          ? 'bg-sky-100 text-sky-800'
-          : p.productType === 'GENERAL'
-          ? 'bg-amber-100 text-amber-800'
-          : 'bg-emerald-100 text-emerald-800',
-        searchText: `${gen?.name || ''} ${p.strength || ''} ${p.dosageForm || ''} ${cat?.name || ''} ${p.efdaRegistrationNo || ''}`,
-      };
-    });
-  }, [visibleProducts, genericById, categoryById, genericName, productType, tenantId]);
+    return sorted.map(formatProductOption);
+  }, [visibleProducts, genericById, categoryById, categoryId, selectedGenericId, genericName, productType, tenantId]);
+
+  // OCR Tab: All registered Trade Names across Medicines AND Non-Medicine items
+  const allRegisteredTradeNameOptions: ComboboxOption[] = useMemo(() => {
+    return [...visibleProducts]
+      .sort((a, b) => {
+        const aOwn = a.tenantId === tenantId;
+        const bOwn = b.tenantId === tenantId;
+        if (aOwn !== bOwn) return aOwn ? -1 : 1;
+        return a.brandName.localeCompare(b.brandName);
+      })
+      .map(formatProductOption);
+  }, [visibleProducts, genericById, categoryById, tenantId]);
 
   // Helper to predict upsert outcome for a line
   const classifyIntakeMatch = (gName: string, bName: string, bCode: string, pType: ProductType = 'MEDICINE') => {
@@ -720,15 +828,17 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
     if (setCategories) {
       setCategories((prev) => [...prev, newCat]);
     }
+    syncCreateCategory(newCat);
     setCategoryId(newCat.id);
     setProductType(newCat.isMedicine ? 'MEDICINE' : 'GENERAL');
     setInlineNewCategory(null);
   };
 
-  // Inline create Generic save
+  // Inline create Generic save (linked to Category)
   const handleSaveInlineGeneric = () => {
     if (!inlineNewGeneric || !inlineNewGeneric.name.trim()) return;
     const cleanName = inlineNewGeneric.name.trim();
+    const targetCatId = inlineNewGeneric.categoryId || categoryId || undefined;
     const existing = visibleGenerics.find((g) => normalize(g.name) === normalize(cleanName));
     if (existing) {
       setSelectedGenericId(existing.id);
@@ -741,12 +851,119 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
       id: `gen-${Date.now()}`,
       tenantId,
       name: cleanName,
+      categoryId: targetCatId,
       therapeuticClass: inlineNewGeneric.therapeuticClass.trim() || 'Pharmacy Registered INN',
     };
     setGenerics((prev) => [...prev, newGen]);
+    syncCreateGeneric(newGen);
     setSelectedGenericId(newGen.id);
     setGenericName(newGen.name);
     setInlineNewGeneric(null);
+  };
+
+  // Inline register new Brand / Trade Name Product (works for Manual tab & OCR row registration)
+  const handleSaveInlineTradeName = () => {
+    if (!inlineNewTradeName || !inlineNewTradeName.brandName.trim()) return;
+    const cleanBrand = inlineNewTradeName.brandName.trim().replace(/\s+/g, ' ');
+    const chosenCat =
+      visibleCategories.find((c) => c.id === inlineNewTradeName.categoryId) ||
+      categoryById.get(inlineNewTradeName.categoryId) ||
+      visibleCategories[0];
+    const resolvedType: ProductType = chosenCat?.isMedicine === false ? 'GENERAL' : 'MEDICINE';
+    const chosenGeneric =
+      resolvedType === 'MEDICINE' && inlineNewTradeName.genericId
+        ? visibleGenerics.find((g) => g.id === inlineNewTradeName.genericId) ||
+          genericById.get(inlineNewTradeName.genericId)
+        : undefined;
+
+    if (resolvedType === 'MEDICINE' && !chosenGeneric) {
+      setFormError('Please select an INN Generic Name when registering a Medicine Trade Name.');
+      return;
+    }
+
+    const existing = visibleProducts.find((p) => normalize(p.brandName) === normalize(cleanBrand));
+    let savedProd: Product;
+
+    if (existing) {
+      savedProd = existing;
+    } else {
+      const resolvedBaseUnit =
+        inlineNewTradeName.baseUnit.trim() || (resolvedType === 'MEDICINE' ? 'Tablet' : 'Pcs');
+      savedProd = {
+        id: `prod-${Date.now()}`,
+        tenantId,
+        productType: resolvedType,
+        categoryId: chosenCat?.id || 'cat-antibiotics',
+        brandName: cleanBrand,
+        genericId: resolvedType === 'MEDICINE' ? chosenGeneric?.id : undefined,
+        manufacturerId: inlineNewTradeName.manufacturerId || undefined,
+        dosageForm:
+          inlineNewTradeName.dosageForm.trim() ||
+          (resolvedType === 'MEDICINE' ? 'Tablet' : 'Item'),
+        strength: inlineNewTradeName.strength.trim() || undefined,
+        baseUnit: resolvedBaseUnit,
+        standardSellingPrice: Number(inlineNewTradeName.sellingPrice) || 0,
+        prescriptionRequired: resolvedType === 'MEDICINE',
+        isControlled: false,
+        isVatExempt: resolvedType === 'MEDICINE',
+        reorderLevel: resolvedType === 'MEDICINE' ? 50 : 15,
+        reorderQuantity: resolvedType === 'MEDICINE' ? 200 : 50,
+        isActive: true,
+      };
+      setProducts((prev) => [savedProd, ...prev]);
+      syncCreateProduct(savedProd);
+    }
+
+    if (inlineNewTradeName.targetOcrRowIndex !== null) {
+      const rowIdx = inlineNewTradeName.targetOcrRowIndex;
+      setOcrRows((prev) =>
+        prev.map((r, i) =>
+          i === rowIdx
+            ? {
+                ...r,
+                matchedProductId: savedProd.id,
+                matchConfidence: 'EXACT',
+                confirmed: true,
+                approved: true,
+                brandName: savedProd.brandName,
+                productType: savedProd.productType,
+                categoryId: savedProd.categoryId,
+                genericName:
+                  savedProd.productType === 'MEDICINE'
+                    ? chosenGeneric?.name || genericById.get(savedProd.genericId || '')?.name || r.genericName
+                    : '',
+                baseUnit: savedProd.baseUnit || r.baseUnit,
+                strength: savedProd.strength || r.strength,
+                dosageForm: savedProd.dosageForm || r.dosageForm,
+                sellingPrice:
+                  savedProd.standardSellingPrice && savedProd.standardSellingPrice > 0
+                    ? savedProd.standardSellingPrice
+                    : r.sellingPrice,
+              }
+            : r
+        )
+      );
+    } else {
+      setSelectedProductId(savedProd.id);
+      setBrandName(savedProd.brandName);
+      setProductType(savedProd.productType);
+      setCategoryId(resolveCategoryIdForProduct(savedProd));
+      if (savedProd.productType === 'MEDICINE' && chosenGeneric) {
+        setSelectedGenericId(chosenGeneric.id);
+        setGenericName(chosenGeneric.name);
+      } else if (savedProd.productType === 'GENERAL') {
+        setSelectedGenericId('');
+        setGenericName('');
+      }
+      if (savedProd.baseUnit) setBaseUnit(savedProd.baseUnit);
+      if (savedProd.strength) setStrength(savedProd.strength);
+      if (savedProd.dosageForm) setDosageForm(savedProd.dosageForm);
+      if (savedProd.standardSellingPrice && savedProd.standardSellingPrice > 0) {
+        setSellingPrice(savedProd.standardSellingPrice);
+      }
+    }
+    setFormError(null);
+    setInlineNewTradeName(null);
   };
 
   const commitIntakeLines = (lines: StoreIntakeLineInput[], refPrefix: string) => {
@@ -920,21 +1137,24 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
               rawStrength
             );
 
-            const matchedGen = matchedProd?.genericId
-              ? genericById.get(matchedProd.genericId)
+            const isExactMatch = confidence === 'EXACT' && !!matchedProd;
+            const autoMatchedProd = isExactMatch ? matchedProd : undefined;
+
+            const matchedGen = autoMatchedProd?.genericId
+              ? genericById.get(autoMatchedProd.genericId)
               : rawGeneric
               ? visibleGenerics.find((g) => normalize(g.name) === normalize(rawGeneric))
               : undefined;
 
             const ocrProductType: ProductType =
               String(it.productType || '').toUpperCase() === 'GENERAL' ? 'GENERAL' : 'MEDICINE';
-            const resolvedProductType: ProductType = matchedProd?.productType || ocrProductType;
+            const resolvedProductType: ProductType = autoMatchedProd?.productType || ocrProductType;
 
             const resolvedSell =
               ocrSell > 0
                 ? ocrSell
-                : matchedProd?.standardSellingPrice && matchedProd.standardSellingPrice > 0
-                ? matchedProd.standardSellingPrice
+                : autoMatchedProd?.standardSellingPrice && autoMatchedProd.standardSellingPrice > 0
+                ? autoMatchedProd.standardSellingPrice
                 : cost > 0
                 ? Number((cost * 1.35).toFixed(2))
                 : 0;
@@ -947,28 +1167,31 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
             return {
               rowId: `ocr-${Date.now()}-${idx}`,
               approved: true,
+              confirmed: false,
               ocrOriginalBrand: rawBrand || 'Unknown Item',
               ocrOriginalGeneric: rawGeneric,
               rawExpiryText,
               ocrBatchMissing: !scannedBatch,
               ocrExpiryMissing: !normalizedExpiry,
-              matchedProductId: matchedProd?.id,
-              matchConfidence: confidence,
+              matchedProductId: autoMatchedProd?.id,
+              matchConfidence: isExactMatch ? 'EXACT' : confidence,
+              suggestedProductId: !isExactMatch && matchedProd ? matchedProd.id : undefined,
+              suggestedBrandName: !isExactMatch && matchedProd ? matchedProd.brandName : undefined,
               genericName:
                 resolvedProductType === 'GENERAL'
                   ? ''
                   : matchedGen?.name || rawGeneric,
-              brandName: matchedProd?.brandName || rawBrand,
-              strength: matchedProd?.strength || rawStrength,
+              brandName: autoMatchedProd?.brandName || '',
+              strength: autoMatchedProd?.strength || rawStrength,
               dosageForm:
-                matchedProd?.dosageForm ||
+                autoMatchedProd?.dosageForm ||
                 String(it.dosageForm || (resolvedProductType === 'GENERAL' ? 'Item' : 'Tablet')).trim(),
               baseUnit:
-                matchedProd?.baseUnit ||
-                String(it.unit || (resolvedProductType === 'GENERAL' ? 'Piece' : 'Tablet')).trim(),
+                autoMatchedProd?.baseUnit ||
+                String(it.unit || (resolvedProductType === 'GENERAL' ? 'Pcs' : 'Tablet')).trim(),
               productType: resolvedProductType,
-              categoryId: matchedProd
-                ? resolveCategoryIdForProduct(matchedProd)
+              categoryId: autoMatchedProd
+                ? resolveCategoryIdForProduct(autoMatchedProd)
                 : visibleCategories.find((c) => (resolvedProductType === 'GENERAL' ? !c.isMedicine : c.isMedicine))?.id,
               batchNumber: scannedBatch,
               manufactureDate: normalizeClientDate(String(it.manufactureDate || '')),
@@ -1025,7 +1248,8 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
     if (!prod) {
       updateOcrRow(index, {
         matchedProductId: undefined,
-        brandName: option.label,
+        confirmed: false,
+        brandName: '',
         matchConfidence: 'UNMATCHED',
       });
       return;
@@ -1040,6 +1264,8 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
           ...row,
           matchedProductId: prod.id,
           matchConfidence: 'EXACT',
+          confirmed: true,
+          approved: true,
           brandName: prod.brandName,
           productType: prod.productType,
           categoryId: catId,
@@ -1056,8 +1282,13 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
     );
   };
 
-  const approvedOcrRows = ocrRows.filter((r) => r.approved && r.brandName.trim() && r.quantity > 0);
+  const includedOcrRows = ocrRows.filter((r) => r.approved && r.quantity > 0);
+  const confirmedReadyOcrRows = includedOcrRows.filter((r) => Boolean(r.matchedProductId) && r.confirmed);
+  const pendingMappingOrConfirmCount = includedOcrRows.length - confirmedReadyOcrRows.length;
   const allOcrApproved = ocrRows.length > 0 && ocrRows.every((r) => r.approved);
+  const allMatchedConfirmed =
+    includedOcrRows.some((r) => Boolean(r.matchedProductId)) &&
+    includedOcrRows.filter((r) => Boolean(r.matchedProductId)).every((r) => r.confirmed);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-2 sm:p-4">
@@ -1214,137 +1445,54 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                     placeholder="Search or choose category..."
                     searchPlaceholder="Filter categories..."
                     createButtonPrefix="Add new category"
-                    onSelect={(opt) => {
-                      const cat = visibleCategories.find((c) => c.id === opt.id);
-                      setCategoryId(opt.id);
-                      if (cat) {
-                        setProductType(cat.isMedicine ? 'MEDICINE' : 'GENERAL');
-                        if (!cat.isMedicine) {
-                          setSelectedGenericId('');
-                          setGenericName('');
-                        }
-                      }
-                    }}
-                    onCreateNew={(q) =>
-                      setInlineNewCategory({
-                        name: q,
-                        isMedicine: productType === 'MEDICINE',
-                        trackBatch: true,
-                        trackExpiry: productType === 'MEDICINE',
-                      })
-                    }
-                    helperText="Can't find category? Type and click + Add new category."
-                  />
-
-                  {inlineNewCategory && (
-                    <div className="p-2.5 bg-emerald-50 border border-emerald-300 rounded-xl space-y-2">
-                      <div className="font-bold text-[11px] text-emerald-950 flex items-center justify-between">
-                        <span>Quick Add Category</span>
-                        <button
-                          type="button"
-                          onClick={() => setInlineNewCategory(null)}
-                          className="text-slate-500 hover:text-slate-800 cursor-pointer"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                      <input
-                        type="text"
-                        value={inlineNewCategory.name}
-                        onChange={(e) =>
-                          setInlineNewCategory({ ...inlineNewCategory, name: e.target.value })
-                        }
-                        placeholder="Category name..."
-                        className="w-full px-2.5 py-1 rounded border border-emerald-300 bg-white text-xs font-semibold"
-                      />
-                      <div className="flex flex-wrap gap-2 text-[11px]">
-                        <label className="flex items-center gap-1 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={inlineNewCategory.isMedicine}
-                            onChange={(e) =>
-                              setInlineNewCategory({ ...inlineNewCategory, isMedicine: e.target.checked })
-                            }
-                          />
-                          <span>Medicine</span>
-                        </label>
-                        <label className="flex items-center gap-1 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={inlineNewCategory.trackBatch}
-                            onChange={(e) =>
-                              setInlineNewCategory({ ...inlineNewCategory, trackBatch: e.target.checked })
-                            }
-                          />
-                          <span>Track Batch</span>
-                        </label>
-                        <label className="flex items-center gap-1 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={inlineNewCategory.trackExpiry}
-                            onChange={(e) =>
-                              setInlineNewCategory({ ...inlineNewCategory, trackExpiry: e.target.checked })
-                            }
-                          />
-                          <span>Track Expiry</span>
-                        </label>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleSaveInlineCategory}
-                        className="w-full py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] cursor-pointer"
-                      >
-                        Save Category
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* 2. Generic Name (INN) Searchable & Creatable */}
-                {productType === 'MEDICINE' ? (
-                  <div className="space-y-2">
-                    <SearchableCreatableSelect
-                      label="Generic Name (INN — EFDA List)"
-                      required
-                      value={selectedGenericId}
-                      displayText={genericName}
-                      options={genericOptions}
-                      placeholder="Search EFDA generic (e.g. Amoxicillin)..."
-                      searchPlaceholder="Search INN or drug class..."
-                      createButtonPrefix="Add new generic (INN)"
                       onSelect={(opt) => {
-                        setSelectedGenericId(opt.id);
-                        setGenericName(opt.label);
-                        // Clear selected product only if it belongs to a different generic
-                        if (selectedProductId) {
-                          const curProd = visibleProducts.find((p) => p.id === selectedProductId);
-                          const curGen = curProd?.genericId ? genericById.get(curProd.genericId) : undefined;
-                          if (curGen && normalize(curGen.name) !== normalize(opt.label)) {
-                            setSelectedProductId('');
-                            setBrandName('');
+                        const cat = visibleCategories.find((c) => c.id === opt.id);
+                        setCategoryId(opt.id);
+                        if (cat) {
+                          const nextType: ProductType = cat.isMedicine ? 'MEDICINE' : 'GENERAL';
+                          setProductType(nextType);
+                          if (!cat.isMedicine) {
+                            setSelectedGenericId('');
+                            setGenericName('');
+                          } else if (selectedGenericId) {
+                            const g = genericById.get(selectedGenericId);
+                            const catGenericsExist = visibleGenerics.some(
+                              (vg) => vg.categoryId && categoriesMatch(vg.categoryId, opt.id)
+                            );
+                            if (catGenericsExist && g && !categoriesMatch(g.categoryId, opt.id)) {
+                              setSelectedGenericId('');
+                              setGenericName('');
+                              setSelectedProductId('');
+                              setBrandName('');
+                            }
+                          }
+                          if (selectedProductId) {
+                            const p = visibleProducts.find((vp) => vp.id === selectedProductId);
+                            if (p && !categoriesMatch(p.categoryId, opt.id)) {
+                              setSelectedProductId('');
+                              setBrandName('');
+                            }
                           }
                         }
                       }}
-                      onClear={() => {
-                        setSelectedGenericId('');
-                        setGenericName('');
-                      }}
                       onCreateNew={(q) =>
-                        setInlineNewGeneric({
+                        setInlineNewCategory({
                           name: q,
-                          therapeuticClass: activeCategory?.name || 'Essential Medicine',
+                          isMedicine: productType === 'MEDICINE',
+                          trackBatch: true,
+                          trackExpiry: productType === 'MEDICINE',
                         })
                       }
-                      helperText={`${visibleGenerics.length} EFDA & registered generics loaded.`}
+                      helperText="Filters INN generics & registered trade names."
                     />
 
-                    {inlineNewGeneric && (
-                      <div className="p-2.5 bg-sky-50 border border-sky-300 rounded-xl space-y-2">
-                        <div className="font-bold text-[11px] text-sky-950 flex items-center justify-between">
-                          <span>Register New Generic Name (INN)</span>
+                    {inlineNewCategory && (
+                      <div className="p-2.5 bg-emerald-50 border border-emerald-300 rounded-xl space-y-2">
+                        <div className="font-bold text-[11px] text-emerald-950 flex items-center justify-between">
+                          <span>Quick Add Category</span>
                           <button
                             type="button"
-                            onClick={() => setInlineNewGeneric(null)}
+                            onClick={() => setInlineNewCategory(null)}
                             className="text-slate-500 hover:text-slate-800 cursor-pointer"
                           >
                             ✕
@@ -1352,108 +1500,315 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                         </div>
                         <input
                           type="text"
-                          value={inlineNewGeneric.name}
+                          value={inlineNewCategory.name}
                           onChange={(e) =>
-                            setInlineNewGeneric({ ...inlineNewGeneric, name: e.target.value })
+                            setInlineNewCategory({ ...inlineNewCategory, name: e.target.value })
                           }
-                          placeholder="Generic INN name..."
-                          className="w-full px-2.5 py-1 rounded border border-sky-300 bg-white text-xs font-semibold"
+                          placeholder="Category name..."
+                          className="w-full px-2.5 py-1 rounded border border-emerald-300 bg-white text-xs font-semibold"
                         />
-                        <input
-                          type="text"
-                          value={inlineNewGeneric.therapeuticClass}
-                          onChange={(e) =>
-                            setInlineNewGeneric({ ...inlineNewGeneric, therapeuticClass: e.target.value })
-                          }
-                          placeholder="Therapeutic class (optional)"
-                          className="w-full px-2.5 py-1 rounded border border-sky-200 bg-white text-xs"
-                        />
+                        <div className="flex flex-wrap gap-2 text-[11px]">
+                          <label className="flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={inlineNewCategory.isMedicine}
+                              onChange={(e) =>
+                                setInlineNewCategory({ ...inlineNewCategory, isMedicine: e.target.checked })
+                              }
+                            />
+                            <span>Medicine</span>
+                          </label>
+                          <label className="flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={inlineNewCategory.trackBatch}
+                              onChange={(e) =>
+                                setInlineNewCategory({ ...inlineNewCategory, trackBatch: e.target.checked })
+                              }
+                            />
+                            <span>Track Batch</span>
+                          </label>
+                          <label className="flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={inlineNewCategory.trackExpiry}
+                              onChange={(e) =>
+                                setInlineNewCategory({ ...inlineNewCategory, trackExpiry: e.target.checked })
+                              }
+                            />
+                            <span>Track Expiry</span>
+                          </label>
+                        </div>
                         <button
                           type="button"
-                          onClick={handleSaveInlineGeneric}
-                          className="w-full py-1 bg-sky-600 hover:bg-sky-700 text-white rounded-lg font-bold text-[11px] cursor-pointer"
+                          onClick={handleSaveInlineCategory}
+                          className="w-full py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] cursor-pointer"
                         >
-                          Add Generic to Registry
+                          Save Category
                         </button>
                       </div>
                     )}
                   </div>
-                ) : (
-                  <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/60 flex flex-col justify-center">
-                    <span className="font-bold text-amber-900 text-[11px]">Non-Medicine Item Mode</span>
-                    <span className="text-[11px] text-amber-800/90 mt-0.5">
-                      Generic INN is not required for non-medicine goods (baby formula, diapers, cosmetics, devices).
-                    </span>
+
+                  {/* 2. Generic Name (INN) Searchable & Creatable */}
+                  {productType === 'MEDICINE' ? (
+                    <div className="space-y-2">
+                      <SearchableCreatableSelect
+                        label="Generic Name (INN)"
+                        required
+                        value={selectedGenericId}
+                        displayText={genericName}
+                        options={genericOptions}
+                        placeholder="Search generic in category..."
+                        searchPlaceholder="Search INN or drug class..."
+                        createButtonPrefix="Add new generic (INN)"
+                        onSelect={(opt) => {
+                          setSelectedGenericId(opt.id);
+                          setGenericName(opt.label);
+                          const chosenGen = visibleGenerics.find((g) => g.id === opt.id);
+                          if (chosenGen?.categoryId && !categoryId) {
+                            setCategoryId(chosenGen.categoryId);
+                          }
+                          if (selectedProductId) {
+                            const curProd = visibleProducts.find((p) => p.id === selectedProductId);
+                            const curGen = curProd?.genericId ? genericById.get(curProd.genericId) : undefined;
+                            if (!curGen || normalize(curGen.name) !== normalize(opt.label)) {
+                              setSelectedProductId('');
+                              setBrandName('');
+                            }
+                          }
+                        }}
+                        onClear={() => {
+                          setSelectedGenericId('');
+                          setGenericName('');
+                          setSelectedProductId('');
+                          setBrandName('');
+                        }}
+                        onCreateNew={(q) =>
+                          setInlineNewGeneric({
+                            name: q,
+                            categoryId: categoryId || visibleCategories.find((c) => c.isMedicine)?.id || '',
+                            therapeuticClass: activeCategory?.name || 'Essential Medicine',
+                          })
+                        }
+                        helperText={
+                          genericCategoryFilterCount > 0
+                            ? `${genericCategoryFilterCount} generic(s) in ${activeCategory?.name || 'category'}.`
+                            : `${visibleGenerics.length} EFDA & registered generics loaded.`
+                        }
+                      />
+
+                      {inlineNewGeneric && (
+                        <div className="p-2.5 bg-sky-50 border border-sky-300 rounded-xl space-y-2">
+                          <div className="font-bold text-[11px] text-sky-950 flex items-center justify-between">
+                            <span>Register New Generic Name (INN)</span>
+                            <button
+                              type="button"
+                              onClick={() => setInlineNewGeneric(null)}
+                              className="text-slate-500 hover:text-slate-800 cursor-pointer"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                          <select
+                            value={inlineNewGeneric.categoryId}
+                            onChange={(e) =>
+                              setInlineNewGeneric({ ...inlineNewGeneric, categoryId: e.target.value })
+                            }
+                            className="w-full px-2 py-1 rounded border border-sky-300 bg-white text-[11px] font-medium"
+                          >
+                            <option value="">-- Select Category --</option>
+                            {visibleCategories.filter((c) => c.isMedicine).map((c) => (
+                              <option key={c.id} value={c.id}>{c.name}</option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            value={inlineNewGeneric.name}
+                            onChange={(e) =>
+                              setInlineNewGeneric({ ...inlineNewGeneric, name: e.target.value })
+                            }
+                            placeholder="Generic INN name..."
+                            className="w-full px-2.5 py-1 rounded border border-sky-300 bg-white text-xs font-semibold"
+                          />
+                          <input
+                            type="text"
+                            value={inlineNewGeneric.therapeuticClass}
+                            onChange={(e) =>
+                              setInlineNewGeneric({ ...inlineNewGeneric, therapeuticClass: e.target.value })
+                            }
+                            placeholder="Therapeutic class (optional)"
+                            className="w-full px-2.5 py-1 rounded border border-sky-200 bg-white text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleSaveInlineGeneric}
+                            className="w-full py-1 bg-sky-600 hover:bg-sky-700 text-white rounded-lg font-bold text-[11px] cursor-pointer"
+                          >
+                            Save Generic to Category
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/60 flex flex-col justify-center">
+                      <span className="font-bold text-amber-900 text-[11px]">Non-Medicine Item Mode</span>
+                      <span className="text-[11px] text-amber-800/90 mt-0.5">
+                        Generic INN is not required for non-medicine goods (baby formula, diapers, cosmetics, devices).
+                      </span>
+                    </div>
+                  )}
+
+                  {/* 3. Brand / Trade Name Filtered Searchable & Registerable */}
+                  <div className="space-y-2">
+                    <SearchableCreatableSelect
+                      label="Brand / Trade Name"
+                      required
+                      value={selectedProductId}
+                      displayText={brandName}
+                      options={tradeNameOptions}
+                      placeholder={
+                        productType === 'MEDICINE'
+                          ? `Select trade name (${tradeNameOptions.length} found)...`
+                          : `Select non-medicine item (${tradeNameOptions.length} found)...`
+                      }
+                      searchPlaceholder="Search filtered trade names..."
+                      createButtonPrefix="Add new trade name"
+                      onSelect={handleSelectManualTradeName}
+                      onClear={() => {
+                        setSelectedProductId('');
+                        setBrandName('');
+                      }}
+                      onCreateNew={(q) =>
+                        setInlineNewTradeName({
+                          targetOcrRowIndex: null,
+                          brandName: q,
+                          categoryId:
+                            categoryId ||
+                            visibleCategories.find((c) => (productType === 'MEDICINE' ? c.isMedicine : !c.isMedicine))?.id ||
+                            '',
+                          genericId: productType === 'MEDICINE' ? selectedGenericId : '',
+                          manufacturerId: '',
+                          baseUnit: baseUnit || (productType === 'MEDICINE' ? 'Tablet' : 'Pcs'),
+                          strength: strength || '',
+                          dosageForm: dosageForm || (productType === 'MEDICINE' ? 'Tablet' : 'Item'),
+                          sellingPrice: sellingPrice || 0,
+                        })
+                      }
+                      helperText={
+                        tradeNameOptions.length > 0
+                          ? `Filtered to ${tradeNameOptions.length} matching trade name(s).`
+                          : 'No registered trade name in filter — click + Add new trade name.'
+                      }
+                    />
+
+                    {inlineNewTradeName && inlineNewTradeName.targetOcrRowIndex === null && (
+                      <div className="p-2.5 bg-violet-50 border border-violet-300 rounded-xl space-y-2">
+                        <div className="font-bold text-[11px] text-violet-950 flex items-center justify-between">
+                          <span>Register New Brand / Trade Name</span>
+                          <button
+                            type="button"
+                            onClick={() => setInlineNewTradeName(null)}
+                            className="text-slate-500 hover:text-slate-800 cursor-pointer"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={inlineNewTradeName.brandName}
+                          onChange={(e) =>
+                            setInlineNewTradeName({ ...inlineNewTradeName, brandName: e.target.value })
+                          }
+                          placeholder="Official Brand / Trade Name..."
+                          className="w-full px-2.5 py-1 rounded border border-violet-300 bg-white text-xs font-semibold"
+                        />
+                        <select
+                          value={inlineNewTradeName.genericId}
+                          onChange={(e) =>
+                            setInlineNewTradeName({ ...inlineNewTradeName, genericId: e.target.value })
+                          }
+                          disabled={productType === 'GENERAL'}
+                          className="w-full px-2 py-1 rounded border border-violet-200 bg-white text-[11px] disabled:opacity-50"
+                        >
+                          <option value="">-- Generic INN {productType === 'GENERAL' ? '(N/A)' : '*'} --</option>
+                          {categoryFilteredGenerics.map((g) => (
+                            <option key={g.id} value={g.id}>{g.name}</option>
+                          ))}
+                        </select>
+                        <select
+                          value={inlineNewTradeName.manufacturerId}
+                          onChange={(e) =>
+                            setInlineNewTradeName({ ...inlineNewTradeName, manufacturerId: e.target.value })
+                          }
+                          className="w-full px-2 py-1 rounded border border-violet-200 bg-white text-[11px]"
+                        >
+                          <option value="">-- Manufacturer (Optional) --</option>
+                          {visibleManufacturers.map((m) => (
+                            <option key={m.id} value={m.id}>{m.name} ({m.country})</option>
+                          ))}
+                        </select>
+                        <UnitSelect
+                          compact
+                          value={inlineNewTradeName.baseUnit}
+                          onChange={(u) =>
+                            setInlineNewTradeName({ ...inlineNewTradeName, baseUnit: u })
+                          }
+                          units={effectiveUnits}
+                          setUnits={setUnits}
+                          tenantId={tenantId}
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveInlineTradeName}
+                          className="w-full py-1 bg-violet-600 hover:bg-violet-700 text-white rounded-lg font-bold text-[11px] cursor-pointer"
+                        >
+                          Save &amp; Select Trade Name
+                        </button>
+                      </div>
+                    )}
                   </div>
-                )}
-
-                {/* 3. Brand / Trade Name Searchable & Creatable */}
-                <div className="space-y-1">
-                  <SearchableCreatableSelect
-                    label="Brand / Trade Name"
-                    required
-                    value={selectedProductId}
-                    displayText={brandName}
-                    options={tradeNameOptions}
-                    placeholder={
-                      productType === 'MEDICINE'
-                        ? 'Search trade name (e.g. Amoxil, Augmentin)...'
-                        : 'Search item (e.g. Bebelac, Pampers)...'
-                    }
-                    searchPlaceholder="Search by trade name, generic, or strength..."
-                    createButtonPrefix="Create new trade name"
-                    onSelect={handleSelectManualTradeName}
-                    onClear={() => {
-                      setSelectedProductId('');
-                      setBrandName('');
-                    }}
-                    onCreateNew={(q) => {
-                      setSelectedProductId('');
-                      setBrandName(q);
-                    }}
-                    helperText="Picking a trade name auto-fills strength, dosage & price."
-                  />
-                </div>
-              </div>
-
-              {/* Quick Specification & Batch Entry */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <div>
-                  <label className="font-semibold text-slate-700 mb-1 block">
-                    {productType === 'MEDICINE' ? 'Strength' : 'Size / Variant'}
-                  </label>
-                  <input
-                    type="text"
-                    value={strength}
-                    onChange={(e) => setStrength(e.target.value)}
-                    placeholder={productType === 'MEDICINE' ? 'e.g. 500mg' : 'e.g. 400g Tin / Size 4'}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300"
-                  />
                 </div>
 
-                <div>
-                  <label className="font-semibold text-slate-700 mb-1 block">
-                    {productType === 'MEDICINE' ? 'Dosage Form' : 'Item Packaging'}
-                  </label>
-                  <input
-                    type="text"
-                    value={dosageForm}
-                    onChange={(e) => setDosageForm(e.target.value)}
-                    placeholder={productType === 'MEDICINE' ? 'Capsule, Tablet, Syrup...' : 'Can, Pack, Device...'}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300"
-                  />
-                </div>
+                {/* Quick Specification & Batch Entry */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="font-semibold text-slate-700 mb-1 block">
+                      {productType === 'MEDICINE' ? 'Strength' : 'Size / Variant'}
+                    </label>
+                    <input
+                      type="text"
+                      value={strength}
+                      onChange={(e) => setStrength(e.target.value)}
+                      placeholder={productType === 'MEDICINE' ? 'e.g. 500mg' : 'e.g. 400g Tin / Size 4'}
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-300"
+                    />
+                  </div>
 
-                <div>
-                  <label className="font-semibold text-slate-700 mb-1 block">Base Unit</label>
-                  <input
-                    type="text"
-                    value={baseUnit}
-                    onChange={(e) => setBaseUnit(e.target.value)}
-                    placeholder="Tablet, Capsule, Can, Pack..."
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300"
-                  />
-                </div>
+                  <div>
+                    <label className="font-semibold text-slate-700 mb-1 block">
+                      {productType === 'MEDICINE' ? 'Dosage Form' : 'Item Packaging'}
+                    </label>
+                    <input
+                      type="text"
+                      value={dosageForm}
+                      onChange={(e) => setDosageForm(e.target.value)}
+                      placeholder={productType === 'MEDICINE' ? 'Capsule, Tablet, Syrup...' : 'Can, Pack, Device...'}
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-300"
+                    />
+                  </div>
+
+                  <div>
+                    <UnitSelect
+                      label="Measure Unit"
+                      required
+                      value={baseUnit}
+                      onChange={setBaseUnit}
+                      units={effectiveUnits}
+                      setUnits={setUnits}
+                      tenantId={tenantId}
+                    />
+                  </div>
 
                 <div>
                   <label className="font-semibold text-slate-700 mb-1 block">
@@ -1727,21 +2082,47 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                 </div>
               </div>
 
-              {/* Extracted Editable & Mappable Table */}
+              {/* Extracted Editable & Strictly Mappable Table */}
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
                       <span>Scanned Table Data ({ocrRows.length})</span>
                     </h4>
                     {ocrRows.length > 0 && (
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
-                        {approvedOcrRows.length} Approved
-                      </span>
+                      <>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                          {confirmedReadyOcrRows.length}/{includedOcrRows.length} Confirmed
+                        </span>
+                        {pendingMappingOrConfirmCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px]">
+                            {pendingMappingOrConfirmCount} need registered Trade Name &amp; Confirm
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {ocrRows.some((r) => r.approved && Boolean(r.matchedProductId)) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOcrRows((prev) =>
+                            prev.map((r) =>
+                              r.approved && r.matchedProductId
+                                ? { ...r, confirmed: !allMatchedConfirmed }
+                                : r
+                            )
+                          )
+                        }
+                        className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{allMatchedConfirmed ? 'Unconfirm Matched' : 'Confirm All Matched'}</span>
+                      </button>
+                    )}
+
                     {ocrRows.length > 0 && (
                       <button
                         type="button"
@@ -1751,7 +2132,7 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                         className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-pointer"
                       >
                         {allOcrApproved ? <CheckSquare className="w-3.5 h-3.5 text-emerald-600" /> : <Square className="w-3.5 h-3.5" />}
-                        <span>{allOcrApproved ? 'Unselect All' : 'Approve All Rows'}</span>
+                        <span>{allOcrApproved ? 'Unselect All' : 'Include All Rows'}</span>
                       </button>
                     )}
 
@@ -1763,6 +2144,7 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                           {
                             rowId: `ocr-manual-${Date.now()}`,
                             approved: true,
+                            confirmed: false,
                             ocrOriginalBrand: 'Manual Line',
                             ocrOriginalGeneric: '',
                             matchConfidence: 'UNMATCHED',
@@ -1789,6 +2171,127 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                   </div>
                 </div>
 
+                {/* Inline Modal/Drawer to Register a Missing Official Trade Name from an OCR Row */}
+                {inlineNewTradeName && inlineNewTradeName.targetOcrRowIndex !== null && (
+                  <div className="p-3.5 rounded-xl bg-violet-50 border border-violet-300 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-xs text-violet-950">
+                        Register Official Trade Name for OCR Row #{inlineNewTradeName.targetOcrRowIndex + 1} (Medicine or Non-Medicine)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setInlineNewTradeName(null)}
+                        className="text-slate-500 hover:text-slate-800 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="font-semibold text-slate-700 mb-1 block text-[11px]">Category *</label>
+                        <select
+                          value={inlineNewTradeName.categoryId}
+                          onChange={(e) => {
+                            const newCatId = e.target.value;
+                            const cat = visibleCategories.find((c) => c.id === newCatId);
+                            setInlineNewTradeName({
+                              ...inlineNewTradeName,
+                              categoryId: newCatId,
+                              genericId: cat?.isMedicine === false ? '' : inlineNewTradeName.genericId,
+                              baseUnit: cat?.isMedicine === false ? 'Pcs' : inlineNewTradeName.baseUnit || 'Tablet',
+                            });
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-violet-300 bg-white text-xs"
+                        >
+                          {visibleCategories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.isMedicine ? 'Medicine' : 'Non-Medicine'})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="font-semibold text-slate-700 mb-1 block text-[11px]">
+                          INN Generic {visibleCategories.find((c) => c.id === inlineNewTradeName.categoryId)?.isMedicine === false ? '(N/A)' : '*'}
+                        </label>
+                        <select
+                          disabled={visibleCategories.find((c) => c.id === inlineNewTradeName.categoryId)?.isMedicine === false}
+                          value={inlineNewTradeName.genericId}
+                          onChange={(e) =>
+                            setInlineNewTradeName({ ...inlineNewTradeName, genericId: e.target.value })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-violet-300 bg-white text-xs disabled:opacity-50"
+                        >
+                          <option value="">-- Select INN Generic --</option>
+                          {visibleGenerics
+                            .filter(
+                              (g) =>
+                                !inlineNewTradeName.categoryId ||
+                                !g.categoryId ||
+                                categoriesMatch(g.categoryId, inlineNewTradeName.categoryId) ||
+                                !visibleGenerics.some((vg) => categoriesMatch(vg.categoryId, inlineNewTradeName.categoryId))
+                            )
+                            .map((g) => (
+                              <option key={g.id} value={g.id}>{g.name}</option>
+                            ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="font-semibold text-slate-700 mb-1 block text-[11px]">Official Brand / Trade Name *</label>
+                        <input
+                          type="text"
+                          value={inlineNewTradeName.brandName}
+                          onChange={(e) =>
+                            setInlineNewTradeName({ ...inlineNewTradeName, brandName: e.target.value })
+                          }
+                          placeholder="Enter official registered trade name..."
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-violet-300 bg-white text-xs font-semibold"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="font-semibold text-slate-700 mb-1 block text-[11px]">Manufacturer (Optional)</label>
+                        <select
+                          value={inlineNewTradeName.manufacturerId}
+                          onChange={(e) =>
+                            setInlineNewTradeName({ ...inlineNewTradeName, manufacturerId: e.target.value })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-violet-300 bg-white text-xs"
+                        >
+                          <option value="">-- None / Optional --</option>
+                          {visibleManufacturers.map((m) => (
+                            <option key={m.id} value={m.id}>{m.name} ({m.country})</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <UnitSelect
+                          label="Measure Unit"
+                          required
+                          value={inlineNewTradeName.baseUnit}
+                          onChange={(u) => setInlineNewTradeName({ ...inlineNewTradeName, baseUnit: u })}
+                          units={effectiveUnits}
+                          setUnits={setUnits}
+                          tenantId={tenantId}
+                        />
+                      </div>
+
+                      <div className="flex items-end gap-2">
+                        <button
+                          type="button"
+                          onClick={handleSaveInlineTradeName}
+                          className="w-full py-1.5 px-3 bg-violet-600 hover:bg-violet-700 text-white rounded-lg font-bold text-xs cursor-pointer"
+                        >
+                          Save, Map &amp; Confirm Row
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {ocrRows.length === 0 ? (
                   <div className="p-6 text-center bg-slate-50 border border-slate-200 rounded-xl text-slate-500">
                     Upload an image or PDF invoice attachment above to extract Trade Name, Batch Number, Expiry Date, and Quantity into this table.
@@ -1798,16 +2301,17 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                     <table className="w-full text-left text-[11px]">
                       <thead className="bg-slate-900 text-slate-200 uppercase font-semibold">
                         <tr>
-                          <th className="px-2.5 py-2.5 text-center w-10">Appr</th>
-                          <th className="px-2.5 py-2.5 min-w-[205px]">Trade Name (Mapped) *</th>
-                          <th className="px-2.5 py-2.5 min-w-[125px]">Batch Number</th>
-                          <th className="px-2.5 py-2.5 min-w-[130px]">Expiry Date</th>
-                          <th className="px-2.5 py-2.5 w-20">Quantity</th>
-                          <th className="px-2.5 py-2.5 w-20">Unit</th>
-                          <th className="px-2.5 py-2.5 min-w-[160px]">Generic Name (INN)</th>
+                          <th className="px-2.5 py-2.5 text-center w-10">Incl</th>
+                          <th className="px-2.5 py-2.5 min-w-[235px]">Registered Trade Name (Search OCR) *</th>
+                          <th className="px-2.5 py-2.5 min-w-[115px]">Confirm *</th>
+                          <th className="px-2.5 py-2.5 min-w-[120px]">Batch Number</th>
+                          <th className="px-2.5 py-2.5 min-w-[125px]">Expiry Date</th>
+                          <th className="px-2.5 py-2.5 w-20">Qty</th>
+                          <th className="px-2.5 py-2.5 min-w-[115px]">Unit</th>
+                          <th className="px-2.5 py-2.5 min-w-[155px]">Generic / Type</th>
                           <th className="px-2.5 py-2.5 w-20">Cost</th>
                           <th className="px-2.5 py-2.5 w-20">Sell</th>
-                          <th className="px-2.5 py-2.5 min-w-[125px]">Store Rule</th>
+                          <th className="px-2.5 py-2.5 min-w-[120px]">Store Rule</th>
                           <th className="px-2 py-2.5"></th>
                         </tr>
                       </thead>
@@ -1821,17 +2325,26 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                           );
                           const batchEmpty = !row.batchNumber.trim();
                           const expiryEmpty = !row.expiryDate;
+                          const needsProductSelection = row.approved && !row.matchedProductId;
+                          const needsConfirm = row.approved && Boolean(row.matchedProductId) && !row.confirmed;
+
                           return (
                             <tr
                               key={row.rowId}
                               className={`transition-colors ${
-                                row.approved ? 'bg-white hover:bg-slate-50/70' : 'bg-slate-50 opacity-60'
+                                !row.approved
+                                  ? 'bg-slate-50 opacity-60'
+                                  : needsProductSelection
+                                  ? 'bg-rose-50/40'
+                                  : needsConfirm
+                                  ? 'bg-amber-50/40'
+                                  : 'bg-white hover:bg-slate-50/70'
                               }`}
                             >
                               <td className="px-2.5 py-2 text-center align-top">
                                 <input
                                   type="checkbox"
-                                  aria-label={`Approve OCR row ${idx + 1}`}
+                                  aria-label={`Include OCR row ${idx + 1}`}
                                   checked={row.approved}
                                   onChange={(e) => updateOcrRow(idx, { approved: e.target.checked })}
                                   className="w-4 h-4 mt-1 accent-emerald-600 cursor-pointer"
@@ -1842,44 +2355,103 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                                 <SearchableCreatableSelect
                                   compact
                                   value={row.matchedProductId}
-                                  displayText={row.brandName}
-                                  options={tradeNameOptions}
-                                  placeholder="Map to registered trade name..."
-                                  searchPlaceholder="Search EFDA/registered trade names..."
-                                  createButtonPrefix="Use new trade name"
+                                  displayText={row.matchedProductId ? row.brandName : ''}
+                                  initialSearchQuery={row.matchedProductId ? '' : row.ocrOriginalBrand}
+                                  options={allRegisteredTradeNameOptions}
+                                  placeholder={`Search "${row.ocrOriginalBrand}"...`}
+                                  searchPlaceholder="Search registered medicines & non-medicines..."
+                                  createButtonPrefix="Register new trade name"
                                   onSelect={(opt) => handleMapOcrRowToProduct(idx, opt)}
-                                  onCreateNew={(q) =>
+                                  onClear={() =>
                                     updateOcrRow(idx, {
                                       matchedProductId: undefined,
-                                      brandName: q,
+                                      confirmed: false,
+                                      brandName: '',
                                       matchConfidence: 'UNMATCHED',
                                     })
                                   }
+                                  onCreateNew={(q) => {
+                                    const defaultCat =
+                                      row.categoryId ||
+                                      visibleCategories.find((c) =>
+                                        row.productType === 'GENERAL' ? !c.isMedicine : c.isMedicine
+                                      )?.id ||
+                                      visibleCategories[0]?.id ||
+                                      '';
+                                    const guessedGen = row.genericName
+                                      ? visibleGenerics.find((g) => normalize(g.name) === normalize(row.genericName))?.id || ''
+                                      : '';
+                                    setInlineNewTradeName({
+                                      targetOcrRowIndex: idx,
+                                      brandName: q || row.ocrOriginalBrand || '',
+                                      categoryId: defaultCat,
+                                      genericId: guessedGen,
+                                      manufacturerId: '',
+                                      baseUnit: row.baseUnit || (row.productType === 'GENERAL' ? 'Pcs' : 'Tablet'),
+                                      strength: row.strength || '',
+                                      dosageForm: row.dosageForm || (row.productType === 'GENERAL' ? 'Item' : 'Tablet'),
+                                      sellingPrice: row.sellingPrice || 0,
+                                    });
+                                  }}
                                 />
                                 <div className="flex flex-wrap items-center gap-1 mt-1">
                                   <span
-                                    className="text-[10px] text-slate-500 truncate max-w-[140px]"
+                                    className="text-[10px] text-slate-500 truncate max-w-[165px]"
                                     title={`Scanned from receipt: ${row.ocrOriginalBrand}`}
                                   >
                                     OCR: {row.ocrOriginalBrand}
                                   </span>
-                                  <span
-                                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-bold ${
-                                      row.matchConfidence === 'EXACT'
-                                        ? 'bg-emerald-100 text-emerald-800'
-                                        : row.matchConfidence === 'FUZZY'
-                                        ? 'bg-amber-100 text-amber-800'
-                                        : 'bg-slate-100 text-slate-600'
+                                  {row.matchedProductId ? (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800">
+                                      <Link2 className="w-2.5 h-2.5" />
+                                      {row.matchConfidence === 'EXACT' ? 'Registered' : 'Mapped'}
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-100 text-rose-800">
+                                      Select Registered
+                                    </span>
+                                  )}
+                                  {!row.matchedProductId && row.suggestedProductId && row.suggestedBrandName && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleMapOcrRowToProduct(idx, {
+                                          id: row.suggestedProductId!,
+                                          label: row.suggestedBrandName!,
+                                        })
+                                      }
+                                      className="text-[9px] font-bold text-sky-700 hover:text-sky-900 underline cursor-pointer"
+                                      title={`Use suggested match: ${row.suggestedBrandName}`}
+                                    >
+                                      Use &ldquo;{row.suggestedBrandName}&rdquo;
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+
+                              <td className="px-2 py-2 align-top">
+                                {!row.approved ? (
+                                  <span className="inline-block px-2 py-1 rounded bg-slate-100 text-slate-500 text-[10px] font-semibold">
+                                    Excluded
+                                  </span>
+                                ) : !row.matchedProductId ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
+                                    Pick Trade Name
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateOcrRow(idx, { confirmed: !row.confirmed })}
+                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer border transition-colors ${
+                                      row.confirmed
+                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                        : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
                                     }`}
                                   >
-                                    <Link2 className="w-2.5 h-2.5" />
-                                    {row.matchConfidence === 'EXACT'
-                                      ? 'Exact'
-                                      : row.matchConfidence === 'FUZZY'
-                                      ? 'Auto-Matched'
-                                      : 'New'}
-                                  </span>
-                                </div>
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>{row.confirmed ? 'Confirmed' : 'Confirm'}</span>
+                                  </button>
+                                )}
                               </td>
 
                               <td className="px-2 py-2 align-top">
@@ -1901,7 +2473,7 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                                 />
                                 {batchEmpty && (
                                   <div className="text-[9px] text-amber-700 font-medium mt-0.5">
-                                    Not printed (enter or auto STD-LOT)
+                                    Not printed (auto STD-LOT)
                                   </div>
                                 )}
                               </td>
@@ -1927,11 +2499,6 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                                     Scanned: {row.rawExpiryText}
                                   </div>
                                 )}
-                                {expiryEmpty && (
-                                  <div className="text-[9px] text-amber-700 font-medium mt-0.5">
-                                    Expiry not found on scan
-                                  </div>
-                                )}
                               </td>
 
                               <td className="px-2 py-2 align-top">
@@ -1947,11 +2514,13 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                               </td>
 
                               <td className="px-2 py-2 align-top">
-                                <input
-                                  type="text"
+                                <UnitSelect
+                                  compact
                                   value={row.baseUnit || ''}
-                                  onChange={(e) => updateOcrRow(idx, { baseUnit: e.target.value })}
-                                  className="w-16 px-2 py-1 rounded border border-slate-300"
+                                  onChange={(u) => updateOcrRow(idx, { baseUnit: u })}
+                                  units={effectiveUnits}
+                                  setUnits={setUnits}
+                                  tenantId={tenantId}
                                 />
                               </td>
 
@@ -1964,7 +2533,7 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                                   <SearchableCreatableSelect
                                     compact
                                     displayText={row.genericName}
-                                    options={genericOptions}
+                                    options={allGenericOptions}
                                     placeholder="Select Generic (INN)..."
                                     searchPlaceholder="Search INN..."
                                     createButtonPrefix="Add generic"
@@ -2005,6 +2574,10 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                                   <span className="inline-block px-2 py-0.5 rounded font-bold text-[10px] bg-slate-100 text-slate-500">
                                     Skipped
                                   </span>
+                                ) : !row.matchedProductId ? (
+                                  <span className="inline-block px-2 py-0.5 rounded font-bold text-[10px] bg-rose-100 text-rose-700">
+                                    Unmapped
+                                  </span>
                                 ) : (
                                   <span
                                     className={`inline-block px-2 py-0.5 rounded font-bold text-[10px] ${
@@ -2012,18 +2585,14 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                                         ? 'bg-sky-100 text-sky-800'
                                         : match.status === 'NEW_BATCH_EXISTING_PRODUCT'
                                         ? 'bg-emerald-100 text-emerald-800'
-                                        : match.status === 'NEW_PRODUCT_AND_BATCH'
-                                        ? 'bg-violet-100 text-violet-800'
-                                        : 'bg-slate-100 text-slate-600'
+                                        : 'bg-violet-100 text-violet-800'
                                     }`}
                                   >
                                     {match.status === 'UPDATED_EXISTING_BATCH'
                                       ? `+${row.quantity} to Batch (${match.existingQty})`
                                       : match.status === 'NEW_BATCH_EXISTING_PRODUCT'
                                       ? 'New Batch'
-                                      : match.status === 'NEW_PRODUCT_AND_BATCH'
-                                      ? 'New Trade Item'
-                                      : 'Incomplete'}
+                                      : 'Register & Add'}
                                   </span>
                                 )}
                               </td>
@@ -2048,13 +2617,20 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
               </div>
 
               <div className="flex flex-col-reverse sm:flex-row sm:justify-between sm:items-center gap-2 pt-3 border-t border-slate-200">
-                <span className="text-xs font-bold text-slate-700">
-                  Approved OCR Intake Total:{' '}
-                  {approvedOcrRows
-                    .reduce((acc, r) => acc + (Number(r.quantity) || 0) * (Number(r.costPrice) || 0), 0)
-                    .toLocaleString('en-US', { minimumFractionDigits: 2 })}{' '}
-                  ETB ({approvedOcrRows.length} items)
-                </span>
+                <div className="space-y-0.5">
+                  <span className="text-xs font-bold text-slate-700 block">
+                    Confirmed OCR Intake Total:{' '}
+                    {confirmedReadyOcrRows
+                      .reduce((acc, r) => acc + (Number(r.quantity) || 0) * (Number(r.costPrice) || 0), 0)
+                      .toLocaleString('en-US', { minimumFractionDigits: 2 })}{' '}
+                    ETB ({confirmedReadyOcrRows.length} confirmed item{confirmedReadyOcrRows.length === 1 ? '' : 's'})
+                  </span>
+                  {pendingMappingOrConfirmCount > 0 && (
+                    <span className="text-[11px] font-semibold text-amber-700 block">
+                      Select a registered Trade Name and click Confirm on all {pendingMappingOrConfirmCount} remaining included row(s) before adding.
+                    </span>
+                  )}
+                </div>
                 <div className="flex flex-col-reverse sm:flex-row gap-2">
                   <button
                     type="button"
@@ -2065,22 +2641,32 @@ export const StoreReceiptIntakeModal: React.FC<StoreReceiptIntakeModalProps> = (
                   </button>
                   <button
                     type="button"
-                    disabled={approvedOcrRows.length === 0 || ocrLoading}
-                    onClick={() =>
+                    disabled={
+                      confirmedReadyOcrRows.length === 0 ||
+                      pendingMappingOrConfirmCount > 0 ||
+                      ocrLoading
+                    }
+                    onClick={() => {
+                      if (pendingMappingOrConfirmCount > 0) {
+                        setFormError(
+                          'Every included OCR row must be mapped to a registered Trade Name and confirmed before adding to inventory.'
+                        );
+                        return;
+                      }
                       commitIntakeLines(
-                        approvedOcrRows.map((r) => ({
+                        confirmedReadyOcrRows.map((r) => ({
                           ...r,
                           batchNumber: r.batchNumber.trim() || 'STD-LOT',
                           expiryDate:
                             r.expiryDate || (r.productType === 'GENERAL' ? '2099-12-31' : '2027-12-31'),
                         })),
                         'OCR-INV'
-                      )
-                    }
+                      );
+                    }}
                     className="w-full sm:w-auto px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl font-bold shadow-xs cursor-pointer flex items-center justify-center gap-2"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Approve &amp; Update Store Inventory ({approvedOcrRows.length})</span>
+                    <span>Confirm &amp; Update Store Inventory ({confirmedReadyOcrRows.length})</span>
                   </button>
                 </div>
               </div>

@@ -27,6 +27,7 @@ interface SearchableCreatableSelectProps {
   disabled?: boolean;
   emptyMessage?: string;
   helperText?: string;
+  initialSearchQuery?: string;
 }
 
 export const SearchableCreatableSelect: React.FC<SearchableCreatableSelectProps> = ({
@@ -45,6 +46,7 @@ export const SearchableCreatableSelect: React.FC<SearchableCreatableSelectProps>
   disabled = false,
   emptyMessage = 'No matching registered records.',
   helperText,
+  initialSearchQuery,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -139,7 +141,7 @@ export const SearchableCreatableSelect: React.FC<SearchableCreatableSelectProps>
   const handleOpenToggle = () => {
     if (disabled) return;
     if (!isOpen) {
-      setQuery('');
+      setQuery(!value && initialSearchQuery ? initialSearchQuery : '');
       updatePosition();
       setIsOpen(true);
     } else {

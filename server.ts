@@ -627,19 +627,231 @@ app.put('/api/users/:id', requireAuth, requireRole('ADMIN'), (req: Authenticated
 });
 
 // ============================================================================
-// 6. PRODUCTS & INVENTORY BATCHES CONTROLLER (AUTHENTICATED)
+// 6. GENERICS, BRAND/TRADE NAMES (PRODUCTS), UNITS & STOCK CONTROLLERS
 // ============================================================================
 
-app.get('/api/products', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
-  res.json(products);
+app.get('/api/generics', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const requestedTenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : req.auth!.tenantId;
+  if (!canAccessTenant(req.auth!, requestedTenantId)) {
+    return res.status(403).json({ error: 'Access denied to another tenant generics.' });
+  }
+  const filtered = requestedTenantId
+    ? generics.filter((g) => g.tenantId === requestedTenantId || g.tenantId === 'EFDA_MASTER' || !g.tenantId)
+    : generics;
+  return res.json(filtered);
 });
 
-app.get('/api/batches', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
-  res.json(batches);
+app.post('/api/generics', requireAuth, requireRole('ADMIN', 'INVENTORY_MANAGER'), (req: AuthenticatedRequest, res: Response) => {
+  const { id, tenantId, categoryId, name, therapeuticClass, pregnancyCategory, description } = req.body || {};
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    return res.status(400).json({ error: 'Generic (INN) name is required.' });
+  }
+  const effectiveTenantId = req.auth!.isPlatformAdmin && tenantId ? tenantId : req.auth!.tenantId;
+  const cleanName = name.trim();
+  const existing = generics.find(
+    (g) => g.tenantId === effectiveTenantId && g.name.trim().toLowerCase() === cleanName.toLowerCase()
+  );
+  if (existing) {
+    if (categoryId !== undefined) (existing as any).categoryId = categoryId || undefined;
+    if (therapeuticClass !== undefined) existing.therapeuticClass = therapeuticClass;
+    if (pregnancyCategory !== undefined) existing.pregnancyCategory = pregnancyCategory;
+    if (description !== undefined) existing.description = description;
+    return res.json(existing);
+  }
+  const newGen = {
+    id: typeof id === 'string' && id.trim() ? id.trim() : `gen-${Date.now()}`,
+    tenantId: effectiveTenantId,
+    categoryId: categoryId || undefined,
+    name: cleanName,
+    therapeuticClass: therapeuticClass || '',
+    pregnancyCategory: pregnancyCategory || 'B',
+    description: description || '',
+  };
+  generics.push(newGen as any);
+  return res.status(201).json(newGen);
 });
 
-app.get('/api/stock-balances', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
-  res.json(balances);
+app.put('/api/generics/:id', requireAuth, requireRole('ADMIN', 'INVENTORY_MANAGER'), (req: AuthenticatedRequest, res: Response) => {
+  const gen = generics.find((g) => g.id === req.params.id);
+  if (!gen) return res.status(404).json({ error: 'Generic not found.' });
+  if (gen.tenantId && gen.tenantId !== 'EFDA_MASTER' && !canAccessTenant(req.auth!, gen.tenantId)) {
+    return res.status(403).json({ error: 'Access denied to modify this generic.' });
+  }
+  const { categoryId, name, therapeuticClass, pregnancyCategory, description } = req.body || {};
+  if (name !== undefined && typeof name === 'string' && name.trim()) gen.name = name.trim();
+  if (categoryId !== undefined) (gen as any).categoryId = categoryId || undefined;
+  if (therapeuticClass !== undefined) gen.therapeuticClass = therapeuticClass;
+  if (pregnancyCategory !== undefined) gen.pregnancyCategory = pregnancyCategory;
+  if (description !== undefined) gen.description = description;
+  return res.json(gen);
+});
+
+app.delete('/api/generics/:id', requireAuth, requireRole('ADMIN', 'INVENTORY_MANAGER'), (req: AuthenticatedRequest, res: Response) => {
+  const index = generics.findIndex((g) => g.id === req.params.id);
+  if (index === -1) return res.status(404).json({ error: 'Generic not found.' });
+  const gen = generics[index];
+  if (gen.tenantId && !canAccessTenant(req.auth!, gen.tenantId)) {
+    return res.status(403).json({ error: 'Access denied to delete this generic.' });
+  }
+  generics.splice(index, 1);
+  return res.json({ success: true });
+});
+
+app.get('/api/manufacturers', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const requestedTenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : req.auth!.tenantId;
+  if (!canAccessTenant(req.auth!, requestedTenantId)) {
+    return res.status(403).json({ error: 'Access denied to another tenant manufacturers.' });
+  }
+  return res.json(
+    requestedTenantId
+      ? manufacturers.filter((m) => m.tenantId === requestedTenantId || m.tenantId === 'EFDA_MASTER' || !m.tenantId)
+      : manufacturers
+  );
+});
+
+app.post('/api/manufacturers', requireAuth, requireRole('ADMIN', 'INVENTORY_MANAGER'), (req: AuthenticatedRequest, res: Response) => {
+  const { id, tenantId, name, country, address, contact } = req.body || {};
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    return res.status(400).json({ error: 'Manufacturer name is required.' });
+  }
+  const effectiveTenantId = req.auth!.isPlatformAdmin && tenantId ? tenantId : req.auth!.tenantId;
+  const newMfr = {
+    id: typeof id === 'string' && id.trim() ? id.trim() : `mfr-${Date.now()}`,
+    tenantId: effectiveTenantId,
+    name: name.trim(),
+    country: country || 'Ethiopia',
+    address: address || '',
+    contact: contact || '',
+  };
+  manufacturers.push(newMfr as any);
+  return res.status(201).json(newMfr);
+});
+
+app.get('/api/units', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const requestedTenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : req.auth!.tenantId;
+  if (!canAccessTenant(req.auth!, requestedTenantId)) {
+    return res.status(403).json({ error: 'Access denied to another tenant units.' });
+  }
+  return res.json(
+    requestedTenantId
+      ? units.filter((u) => u.tenantId === requestedTenantId || u.tenantId === 'EFDA_MASTER' || !u.tenantId)
+      : units
+  );
+});
+
+app.post('/api/units', requireAuth, requireRole('ADMIN', 'INVENTORY_MANAGER'), (req: AuthenticatedRequest, res: Response) => {
+  const { id, tenantId, name, abbreviation, isBase = true } = req.body || {};
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    return res.status(400).json({ error: 'Unit name is required.' });
+  }
+  const effectiveTenantId = req.auth!.isPlatformAdmin && tenantId ? tenantId : req.auth!.tenantId;
+  const cleanName = name.trim();
+  const existing = units.find(
+    (u) =>
+      (u.tenantId === effectiveTenantId || u.tenantId === 'EFDA_MASTER') &&
+      u.name.trim().toLowerCase() === cleanName.toLowerCase()
+  );
+  if (existing) {
+    return res.json(existing);
+  }
+  const newUnit = {
+    id: typeof id === 'string' && id.trim() ? id.trim() : `unit-${Date.now()}`,
+    tenantId: effectiveTenantId,
+    name: cleanName,
+    abbreviation: (typeof abbreviation === 'string' && abbreviation.trim()) || cleanName.slice(0, 4).toLowerCase(),
+    isBase: Boolean(isBase),
+  };
+  units.push(newUnit as any);
+  return res.status(201).json(newUnit);
+});
+
+app.delete('/api/units/:id', requireAuth, requireRole('ADMIN', 'INVENTORY_MANAGER'), (req: AuthenticatedRequest, res: Response) => {
+  const index = units.findIndex((u) => u.id === req.params.id);
+  if (index === -1) return res.status(404).json({ error: 'Unit not found.' });
+  const u = units[index];
+  if (u.tenantId && !canAccessTenant(req.auth!, u.tenantId)) {
+    return res.status(403).json({ error: 'Access denied to delete this unit.' });
+  }
+  units.splice(index, 1);
+  return res.json({ success: true });
+});
+
+app.get('/api/products', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const requestedTenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : req.auth!.tenantId;
+  if (!canAccessTenant(req.auth!, requestedTenantId)) {
+    return res.status(403).json({ error: 'Access denied to another tenant products.' });
+  }
+  return res.json(
+    requestedTenantId
+      ? products.filter((p) => p.tenantId === requestedTenantId || p.tenantId === 'EFDA_MASTER' || !p.tenantId)
+      : products
+  );
+});
+
+app.post('/api/products', requireAuth, requireRole('ADMIN', 'INVENTORY_MANAGER'), (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body || {};
+  const brandName = typeof body.brandName === 'string' ? body.brandName.trim() : '';
+  if (!brandName) {
+    return res.status(400).json({ error: 'Brand / Trade Name is required.' });
+  }
+  const effectiveTenantId = req.auth!.isPlatformAdmin && body.tenantId ? body.tenantId : req.auth!.tenantId;
+  const newProduct = {
+    ...body,
+    id: typeof body.id === 'string' && body.id.trim() ? body.id.trim() : `prod-${Date.now()}`,
+    tenantId: effectiveTenantId,
+    brandName,
+    productType: body.productType === 'GENERAL' ? 'GENERAL' : 'MEDICINE',
+    categoryId: body.categoryId || 'cat-antibiotics',
+    genericId: body.productType === 'GENERAL' ? undefined : body.genericId || undefined,
+    manufacturerId: body.manufacturerId || undefined,
+    baseUnit: body.baseUnit || (body.productType === 'GENERAL' ? 'Pcs' : 'Tablet'),
+    reorderLevel: Number(body.reorderLevel) || 50,
+    reorderQuantity: Number(body.reorderQuantity) || 200,
+    isActive: body.isActive !== false,
+  };
+  products.unshift(newProduct as any);
+  return res.status(201).json(newProduct);
+});
+
+app.put('/api/products/:id', requireAuth, requireRole('ADMIN', 'INVENTORY_MANAGER'), (req: AuthenticatedRequest, res: Response) => {
+  const prod = products.find((p) => p.id === req.params.id);
+  if (!prod) return res.status(404).json({ error: 'Product not found.' });
+  if (prod.tenantId && !canAccessTenant(req.auth!, prod.tenantId)) {
+    return res.status(403).json({ error: 'Access denied to modify this product.' });
+  }
+  const patch = req.body || {};
+  Object.assign(prod, patch, {
+    id: prod.id,
+    tenantId: prod.tenantId,
+  });
+  return res.json(prod);
+});
+
+app.delete('/api/products/:id', requireAuth, requireRole('ADMIN', 'INVENTORY_MANAGER'), (req: AuthenticatedRequest, res: Response) => {
+  const index = products.findIndex((p) => p.id === req.params.id);
+  if (index === -1) return res.status(404).json({ error: 'Product not found.' });
+  const prod = products[index];
+  if (prod.tenantId && !canAccessTenant(req.auth!, prod.tenantId)) {
+    return res.status(403).json({ error: 'Access denied to delete this product.' });
+  }
+  products.splice(index, 1);
+  return res.json({ success: true });
+});
+
+app.get('/api/batches', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const requestedTenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : req.auth!.tenantId;
+  if (!canAccessTenant(req.auth!, requestedTenantId)) {
+    return res.status(403).json({ error: 'Access denied to another tenant batches.' });
+  }
+  return res.json(requestedTenantId ? batches.filter((b) => b.tenantId === requestedTenantId) : batches);
+});
+
+app.get('/api/stock-balances', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const requestedTenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : req.auth!.tenantId;
+  if (!canAccessTenant(req.auth!, requestedTenantId)) {
+    return res.status(403).json({ error: 'Access denied to another tenant stock balances.' });
+  }
+  return res.json(requestedTenantId ? balances.filter((b) => b.tenantId === requestedTenantId) : balances);
 });
 
 // ============================================================================
